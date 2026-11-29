@@ -1182,6 +1182,7 @@ var rgcV3Access = { admin:false, developer:false, permissions:{} };
 const SUPABASE_URL='https://nbabfwiaeapodmimhsic.supabase.co';
 const SUPABASE_ANON_KEY='sb_publishable_XgRnSpNwrV9xTmVE08zo0g_yky8O0T0';
 const sb=window.supabase.createClient(SUPABASE_URL,SUPABASE_ANON_KEY,{auth:{persistSession:true,autoRefreshToken:true,detectSessionInUrl:true},realtime:{params:{eventsPerSecond:10}}});
+const RGC_PRESENCE_SESSION_ID=(()=>{const make=()=>crypto.randomUUID?crypto.randomUUID():'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g,c=>{const r=Math.random()*16|0;return(c==='x'?r:(r&3|8)).toString(16)});try{let v=sessionStorage.getItem('rgc_presence_session_id');if(!v){v=make();sessionStorage.setItem('rgc_presence_session_id',v)}return v}catch(e){return make()}})();
 const $=s=>document.querySelector(s), $$=s=>[...document.querySelectorAll(s)];
 const state={user:null,session:null,profile:null,role:'guest',accessMode:'guest',isGuest:true,region:'all',regions:[],posts:[],events:[],announcements:[],distributions:[],entries:[],appeals:[],suggestions:[],notifications:[],profiles:{},follows:[],spotIndex:0,profileTarget:null,profileTab:'posts',prizeTab:'distributions',mgmtTab:'announcements',suggestionFilter:'pending',realtime:[],currentView:'home',channel:null,toastTimer:null,replyTarget:null};
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -1193,7 +1194,8 @@ function err(e){console.error(e);toast(e?.message||'Something went wrong. Please
 function modal(title,body,actions=''){const root=$('#modalRoot');root.innerHTML=`<div class="modalback" data-close="1"><div class="modal" role="dialog" aria-modal="true"><div class="modalhead"><h3>${esc(title)}</h3><button class="iconbtn" data-close="1" aria-label="Close">×</button></div><div class="modalbody">${body}</div>${actions?`<div class="modalfoot">${actions}</div>`:''}</div></div>`;root.querySelector('.modalback').addEventListener('click',e=>{if(e.target.dataset.close)root.innerHTML=''});}
 function closeModal(){ $('#modalRoot').innerHTML='';document.body.style.overflow=''; }
 function isStaff(){return ['staff','developer'].includes(String(state.role||'').toLowerCase())||state.regions.some(r=>state.memberships?.some(m=>m.region_id===r.id&&['staff','regional_manager'].includes(String(m.role||'').toLowerCase())))}
-function isDeveloper(){return String(state.role||'').toLowerCase()==='developer'}
+function isMainDeveloper(){return String(state.role||'').toLowerCase()==='developer'&&String(state.user?.id||'')===String(window.RGC_PRIMARY_DEVELOPER_ID||'')}
+function isDeveloper(){return isMainDeveloper()||state._rgcDelegatedDeveloper===true}
 function activeRegionId(){if(state.region!=='all')return state.region;return state.regions[0]?.id||null}
 function currentRegionFilter(){return state.region==='all'?null:state.region}
 function rgcAnimatePanel(view){
@@ -1261,8 +1263,8 @@ function lockDevice(userId){/* Browser storage is only a same-profile coordinati
 function clearDevice(){try{localStorage.removeItem('rgc-community-active-account')}catch(e){console.warn('Browser session hint could not be cleared:',e.message)}}
 function accountEmail(id){return `${String(id).trim().toLowerCase().replace(/[^a-z0-9._-]/g,'')}@accounts.rgc.community`}
 async function registerSession(){const {data,error}=await sb.rpc('register_current_session',{p_device_label:navigator.platform||'Browser'});if(error){console.warn('Session registration RPC not installed:',error.message);return false}return true}
-async function finishLogin(user,profile,guest=false,sessionAlreadyRegistered=false){state.user=user;state.session=(await sb.auth.getSession()).data.session;state.profile=profile;state.profileTarget=user?.id||null;state.isGuest=guest;state.role=profile?.account_type||'player';if(!sessionAlreadyRegistered)await registerSession();lockDevice(user.id);if(!guest){try{await rgcV3LoadAccess()}catch(e){console.warn('Access assignments could not be loaded:',e.message);rgcV3Access={admin:false,developer:state.role==='developer',permissions:{}}}}showTransition('ACCESS GRANTED','Preparing your RGC community dashboard…',3,async()=>{ $('#loginScreen').classList.add('hidden');$('#appShell').classList.remove('hidden');document.body.classList.add('rgc-authenticated');applyRole();await loadAll();startRealtime();});}
-function applyRole(){const name=state.profile?.display_name||state.user?.user_metadata?.display_name||'RGC Guest';const headerName=$('#headerName'),roleLabel=$('#roleLabel'),headerAvatar=$('#headerAvatar'),composeAvatar=$('#composeAvatar'),profileShortcut=$('#profileShortcut');if(headerName)headerName.innerHTML=displayNameMarkup(state.profile,name);if(roleLabel)roleLabel.textContent=state.role==='developer'?'Developer Access':isStaff()?'Staff Access':state.isGuest?'Guest Player':'Registered Player';if(headerAvatar)headerAvatar.src=avatarSrc(state.profile);if(composeAvatar)composeAvatar.src=avatarSrc(state.profile);if(profileShortcut)profileShortcut.title='Open profile';$$('.staff-only').forEach(x=>x.classList.toggle('hidden',!isStaff()));$$('[data-developer-only]').forEach(x=>x.classList.toggle('hidden',!isDeveloper()));}
+async function finishLogin(user,profile,guest=false,sessionAlreadyRegistered=false){state.user=user;state.session=(await sb.auth.getSession()).data.session;state.profile=profile;state.profileTarget=user?.id||null;state.isGuest=guest;state.role=profile?.account_type||'player';if(!sessionAlreadyRegistered)await registerSession();lockDevice(user.id);if(!guest){try{const {error:xpLoginError}=await sb.rpc('rgc_claim_daily_login_xp');if(xpLoginError)console.warn('Daily RGC login EXP was not recorded:',xpLoginError.message)}catch(xpError){console.warn('Daily RGC login EXP is unavailable until the progression migration is applied:',xpError)}try{await rgcV3LoadAccess()}catch(e){console.warn('Access assignments could not be loaded:',e.message);rgcV3Access={admin:false,developer:isDeveloper(),permissions:{}}}}showTransition('ACCESS GRANTED','Preparing your RGC community dashboard…',3,async()=>{ $('#loginScreen').classList.add('hidden');$('#appShell').classList.remove('hidden');document.body.classList.add('rgc-authenticated');applyRole();await loadAll();startRealtime();});}
+function applyRole(){const name=state.profile?.display_name||state.user?.user_metadata?.display_name||'RGC Guest';const headerName=$('#headerName'),roleLabel=$('#roleLabel'),headerAvatar=$('#headerAvatar'),composeAvatar=$('#composeAvatar'),profileShortcut=$('#profileShortcut');if(headerName)headerName.innerHTML=displayNameMarkup(state.profile,name);if(roleLabel)roleLabel.textContent=isDeveloper()?'Developer Access':isStaff()?'Staff Access':state.isGuest?'Guest Player':'Registered Player';if(headerAvatar)headerAvatar.src=avatarSrc(state.profile);if(composeAvatar)composeAvatar.src=avatarSrc(state.profile);if(profileShortcut)profileShortcut.title='Open profile';$$('.staff-only').forEach(x=>x.classList.toggle('hidden',!isStaff()));$$('[data-developer-only]').forEach(x=>x.classList.toggle('hidden',!isDeveloper()));}
 async function loginGuest(name){const {data,error}=await sb.auth.signInAnonymously({options:{data:{display_name:name.trim()}}});if(error)throw error;await finishLogin(data.user,{display_name:name.trim(),account_type:'player',is_guest:true},true)}
 async function loginAccount(id,pw){
   const {data,error}=await sb.functions.invoke('account-login',{body:{account_id:id.trim(),password:pw}});
@@ -1286,6 +1288,8 @@ async function loginAccount(id,pw){
   }const {data:sessionData,error:setError}=await sb.auth.setSession({access_token:data.access_token,refresh_token:data.refresh_token});if(setError)throw setError;/* IMPORTANT: profiles has a restrictive active-session RLS policy. Register this Auth session BEFORE querying profiles, otherwise the profile SELECT is filtered to an empty result. */const {error:sessionError}=await sb.rpc('register_current_session',{p_device_label:navigator.platform||'Browser'});if(sessionError)throw new Error('Your login was authenticated, but this session could not be registered: '+sessionError.message);const {data:p,error:pe}=await sb.from('profiles').select('*').eq('user_id',sessionData.user.id).maybeSingle();if(pe)throw pe;if(!p)throw new Error('Your RGC profile is not set up yet. Please contact an administrator.');if(state.accessMode==='player'&&p.account_type!=='player'){await sb.auth.signOut();throw new Error('This is not a Player Account. Select Staff Access to sign in with this account.')}if(state.accessMode==='staff'&&!['staff','developer'].includes(p.account_type)){await sb.auth.signOut();throw new Error('This is not a Staff Account. Select Player Account to sign in with this account.')}if(p.account_status&&p.account_status!=='active'){await sb.auth.signOut();throw new Error(p.account_status==='pending'?'This account is pending approval.':'This account is suspended. Please contact an administrator.')}await finishLogin(sessionData.user,p,false,true)}
 async function registerAccount(id,name,pw){const email=accountEmail(id);const {data,error}=await sb.auth.signUp({email,password:pw,options:{data:{display_name:name.trim(),account_id:id.trim()}}});if(error)throw error;if(!data.user)throw new Error('Registration could not be completed. Please try again.');if(!data.session)throw new Error('Your account was created, but email confirmation is enabled. Ask the administrator to disable email confirmations for this private Account ID login flow, then sign in.');const {error:regError}=await sb.rpc('register_current_session',{p_device_label:navigator.platform||'Browser'});if(regError)throw regError;const {error:pe}=await sb.from('profiles').insert({user_id:data.user.id,account_id:id.trim(),display_name:name.trim(),account_type:'player',is_guest:false});if(pe){await sb.auth.signOut();if(pe.code==='23505')throw new Error('That Account ID or RGC Display Name is already taken.');throw pe}const {data:p}=await sb.from('profiles').select('*').eq('user_id',data.user.id).single();await finishLogin(data.user,p,false)}
 async function logout(withTransition=true){
+ // End this tab's presence lease before Supabase clears its access token. Other active tabs remain online.
+ try{if(state.user&&!state.isGuest)await Promise.race([sb.rpc('rgc_presence_end',{p_session_id:RGC_PRESENCE_SESSION_ID}),new Promise(resolve=>setTimeout(resolve,1200))])}catch(e){console.warn('Presence lease cleanup failed; it will expire automatically:',e)}
  // Revoke the server-side session on a best-effort basis, but never let a slow
  // or unavailable RPC prevent the actual Supabase sign-out and local reset.
  try{await Promise.race([sb.rpc('revoke_current_session'),new Promise(resolve=>setTimeout(resolve,2500))])}catch(e){console.warn('Server session revocation failed; continuing with Supabase sign-out:',e)}
@@ -1320,8 +1324,13 @@ function profileRoleLabel(profile){
   return profile.public_role_title || (profile.account_type==='staff' ? 'RGC Staff' : 'RGC Player');
 }
 function isVerifiedProfile(profile){
-  return !!profile && (profile.account_type==='developer' || profile.is_verified===true);
+  return !!profile && String(profile.user_id||'')===String(window.RGC_PRIMARY_DEVELOPER_ID||'');
 }
+function rgcProgressLevel(uid){return Number(window.rgcProgressCache?.[String(uid||'')]?.level||0)}
+function rgcEffectiveBadgeTier(profile){const uid=String(profile?.user_id||'');const level=rgcProgressLevel(uid);const earned=level>=500?5:level>=400?4:level>=300?3:level>=200?2:level>=100?1:0;const grants=(window.rgcBadgeCache?.[uid]||[]).filter(x=>!x.expires_at||new Date(x.expires_at).getTime()>Date.now());const granted=grants.reduce((m,x)=>Math.max(m,({recruit:1,vanguard:2,elite:3,champion:4,legend:5}[x.badge_key]||0)),0);return Math.max(earned,granted,isVerifiedProfile(profile)?5:0)}
+function rgcCanCustomizeName(profile){return rgcEffectiveBadgeTier(profile)>=1}
+function rgcCanUseAnimatedProfile(profile){return rgcEffectiveBadgeTier(profile)>=2}
+window.rgcEffectiveBadgeTier=rgcEffectiveBadgeTier;
 
 // V5.9.24: expose the core dashboard API from inside its owning scope, early in
 // initialization. Getters keep references current if existing functions are wrapped later.
@@ -1334,13 +1343,22 @@ window.rgcShareAPI = {
   get loadConversations(){return loadConversations;}, get activeRegionId(){return activeRegionId;},
   get renderProfile(){return renderProfile;}, get profileOf(){return profileOf;},
   get postMarkup(){return postMarkup;}, get postRichPlainText(){return postRichPlainText;},
-  get isVerifiedProfile(){return isVerifiedProfile;}
+  get isVerifiedProfile(){return isVerifiedProfile;}, get refreshAccounts(){return rgcV4LoadAccounts;},
+  get displayNameMarkup(){return displayNameMarkup;}, get applyRole(){return applyRole;}, get reloadAccess(){return rgcV3LoadAccess;}
 };
 function verifiedBadge(profile){
-  return isVerifiedProfile(profile)
-    ? '<span class="rgc-verified-badge" role="img" aria-label="Verified account" title="Verified account">✓</span>'
-    : '';
-}
+  if(!profile)return '';
+  const uid=String(profile.user_id||'');
+  const level=Number(window.rgcProgressCache?.[uid]?.level||1);
+  const earned=level>=500?5:level>=400?4:level>=300?3:level>=200?2:level>=100?1:0;
+  const grants=(window.rgcBadgeCache?.[uid]||[]).filter(x=>!x.expires_at||new Date(x.expires_at).getTime()>Date.now());
+  const granted=grants.reduce((m,x)=>Math.max(m,({recruit:1,vanguard:2,elite:3,champion:4,legend:5}[x.badge_key]||0)),0);
+  const tier=Math.max(earned,granted,isVerifiedProfile(profile)?5:0);
+  const items=[['recruit','RECRUIT','RGC Recruit'],['vanguard','VANGUARD','RGC Vanguard'],['elite','ELITE','RGC Elite'],['champion','CHAMPION','RGC Champion'],['legend','LEGEND','RGC Legend']];
+  if(!tier)return '';
+  const [key,label,title]=items[tier-1];
+  return `<span class="rgc-rank-badge rgc-rank-${key}" role="img" aria-label="${title}" title="${title}">${label}</span>`;
+} 
 const RGC_NAME_FONTS={
   inter:{label:'Inter',family:'Inter,system-ui,sans-serif'},
   arial:{label:'Arial',family:'Arial,sans-serif'},
@@ -1366,11 +1384,15 @@ const RGC_NAME_COLORS=[
 function displayNameMarkup(profile,fallback='RGC Player'){
   const p=profile||{};
   const name=String(p.display_name||fallback);
-  const font=RGC_NAME_FONTS[p.display_name_font]||RGC_NAME_FONTS.inter;
-  const color=RGC_NAME_COLORS.includes(String(p.display_name_color||''))?p.display_name_color:'#f3f4f8';
-  const weight=p.display_name_bold===true?'800':'600';
-  const italic=p.display_name_italic===true?'italic':'normal';
-  return `<span class="rgc-display-name" style="font-family:${font.family};color:${color};font-weight:${weight};font-style:${italic}">${esc(name)}</span>`;
+  const canStyle=typeof rgcCanCustomizeName==='function'&&rgcCanCustomizeName(p);
+  const font=canStyle?(RGC_NAME_FONTS[p.display_name_font]||RGC_NAME_FONTS.inter):RGC_NAME_FONTS.inter;
+  const color=canStyle&&RGC_NAME_COLORS.includes(String(p.display_name_color||''))?p.display_name_color:'#f3f4f8';
+  const weight=canStyle&&p.display_name_bold===true?'800':'600';
+  const italic=canStyle&&p.display_name_italic===true?'italic':'normal';
+  // The milestone glow is independent from the user's selected text color.
+  const tier=typeof rgcEffectiveBadgeTier==='function'?rgcEffectiveBadgeTier(p):0;
+  const glowClass=tier>0?` rgc-name-glow-rank-${Math.min(5,tier)}`:'';
+  return `<span class="rgc-display-name${glowClass}" style="font-family:${font.family};color:${color};font-weight:${weight};font-style:${italic}">${esc(name)}</span>`;
 }
 function profileForAccount(displayName,accountId){
   const profiles=Object.values(state.profiles||{});
@@ -1795,11 +1817,13 @@ function rgcV3Can(permission){
 }
 async function rgcV3LoadAccess(){
   if(!state.user || state.isGuest){rgcV3Access={admin:false,developer:false,permissions:{}};return}
-  const developer = isDeveloper();
-  const [adminRes,permRes] = await Promise.all([
+  const [adminRes,permRes,delegateRes] = await Promise.all([
     sb.from('staff_admin_assignments').select('admin_role').eq('user_id',state.user.id).maybeSingle(),
-    sb.from('rgc_user_permissions').select('permission_key,enabled').eq('user_id',state.user.id).is('region_id',null)
+    sb.from('rgc_user_permissions').select('permission_key,enabled').eq('user_id',state.user.id).is('region_id',null),
+    sb.from('rgc_developer_delegates').select('user_id').eq('user_id',state.user.id).eq('active',true).maybeSingle()
   ]);
+  state._rgcDelegatedDeveloper=!!delegateRes.data;
+  const developer = isDeveloper();
   if(adminRes.error && !/does not exist|schema cache/i.test(adminRes.error.message)) throw adminRes.error;
   if(permRes.error && !/does not exist|schema cache/i.test(permRes.error.message)) throw permRes.error;
   // Account Management remains Developer-only; ordinary admin assignments never grant credential access.
@@ -2734,8 +2758,8 @@ document.addEventListener('DOMContentLoaded',rgcV4Init);
    if(e.target?.id!=='editProfileBtn')return;
    e.preventDefault();e.stopImmediatePropagation();
    if(state.isGuest){rgcV5PromptRegistration('edit your profile');return;}
-   modal('Edit Profile',`<form class="formgrid"><div class="field wide"><label>RGC Display Name</label><input id="editName" maxlength="40" value="${escText(state.profile.display_name)}"></div>${isVerifiedProfile(state.profile)?`<section class="field wide rgc-name-customizer"><div class="rgc-name-customizer-head"><div><label>Verified Name Appearance</label><small class="muted">Your selected style will appear wherever your name is shown across RGC.</small></div><span class="tag live">Verified</span></div><div class="rgc-name-customizer-grid"><div><details class="rgc-style-dropdown" id="rgcFontDropdown"><summary><span>Font Style</span><b id="rgcSelectedFontLabel">Choose a font</b></summary><div class="rgc-dropdown-panel"><div class="rgc-font-grid"><label class="rgc-font-option" style="font-family:Inter,system-ui,sans-serif"><input type="radio" name="editNameFont" value="inter"><span>Inter</span><b class="rgc-font-sample">Gio</b></label><label class="rgc-font-option" style="font-family:Arial,sans-serif"><input type="radio" name="editNameFont" value="arial"><span>Arial</span><b class="rgc-font-sample">Gio</b></label><label class="rgc-font-option" style="font-family:Rajdhani,Arial,sans-serif"><input type="radio" name="editNameFont" value="rajdhani"><span>Rajdhani</span><b class="rgc-font-sample">Gio</b></label><label class="rgc-font-option" style="font-family:Georgia,serif"><input type="radio" name="editNameFont" value="georgia"><span>Georgia</span><b class="rgc-font-sample">Gio</b></label><label class="rgc-font-option" style="font-family:Orbitron,Arial,sans-serif"><input type="radio" name="editNameFont" value="orbitron"><span>Orbitron</span><b class="rgc-font-sample">Gio</b></label><label class="rgc-font-option" style="font-family:Oxanium,Arial,sans-serif"><input type="radio" name="editNameFont" value="oxanium"><span>Oxanium</span><b class="rgc-font-sample">Gio</b></label><label class="rgc-font-option" style="font-family:'Russo One',Arial,sans-serif"><input type="radio" name="editNameFont" value="russo"><span>Russo One</span><b class="rgc-font-sample">Gio</b></label><label class="rgc-font-option" style="font-family:'Chakra Petch',Arial,sans-serif"><input type="radio" name="editNameFont" value="chakra"><span>Chakra Petch</span><b class="rgc-font-sample">Gio</b></label><label class="rgc-font-option" style="font-family:'Exo 2',Arial,sans-serif"><input type="radio" name="editNameFont" value="exo"><span>Exo 2</span><b class="rgc-font-sample">Gio</b></label><label class="rgc-font-option" style="font-family:Teko,Arial,sans-serif"><input type="radio" name="editNameFont" value="teko"><span>Teko</span><b class="rgc-font-sample">Gio</b></label><label class="rgc-font-option" style="font-family:'Black Ops One',Impact,sans-serif"><input type="radio" name="editNameFont" value="blackops"><span>Black Ops One</span><b class="rgc-font-sample">Gio</b></label><label class="rgc-font-option" style="font-family:Audiowide,Arial,sans-serif"><input type="radio" name="editNameFont" value="audiowide"><span>Audiowide</span><b class="rgc-font-sample">Gio</b></label><label class="rgc-font-option" style="font-family:Bungee,Impact,sans-serif"><input type="radio" name="editNameFont" value="bungee"><span>Bungee</span><b class="rgc-font-sample">Gio</b></label><label class="rgc-font-option" style="font-family:Impact,Haettenschweiler,Arial Narrow Bold,sans-serif"><input type="radio" name="editNameFont" value="impact"><span>Impact</span><b class="rgc-font-sample">Gio</b></label><label class="rgc-font-option" style="font-family:'Trebuchet MS',Arial,sans-serif"><input type="radio" name="editNameFont" value="trebuchet"><span>Trebuchet MS</span><b class="rgc-font-sample">Gio</b></label></div></div></details></div><div><details class="rgc-style-dropdown" id="rgcColorDropdown"><summary><span>Text Color</span><b id="rgcSelectedColorLabel">Choose a color</b></summary><div class="rgc-dropdown-panel"><div class="rgc-color-grid"><label class="rgc-color-option" title="Default White"><input type="radio" name="editNameColor" value="#f3f4f8"><span style="--swatch:#f3f4f8"></span><small>Default White</small></label><label class="rgc-color-option" title="RGC Red"><input type="radio" name="editNameColor" value="#ff405b"><span style="--swatch:#ff405b"></span><small>RGC Red</small></label><label class="rgc-color-option" title="Crimson"><input type="radio" name="editNameColor" value="#ff1744"><span style="--swatch:#ff1744"></span><small>Crimson</small></label><label class="rgc-color-option" title="Flame Orange"><input type="radio" name="editNameColor" value="#ff6b35"><span style="--swatch:#ff6b35"></span><small>Flame Orange</small></label><label class="rgc-color-option" title="Amber"><input type="radio" name="editNameColor" value="#ff9f43"><span style="--swatch:#ff9f43"></span><small>Amber</small></label><label class="rgc-color-option" title="Gold"><input type="radio" name="editNameColor" value="#f3c76a"><span style="--swatch:#f3c76a"></span><small>Gold</small></label><label class="rgc-color-option" title="Yellow"><input type="radio" name="editNameColor" value="#ffe66d"><span style="--swatch:#ffe66d"></span><small>Yellow</small></label><label class="rgc-color-option" title="Electric Blue"><input type="radio" name="editNameColor" value="#61b8ff"><span style="--swatch:#61b8ff"></span><small>Electric Blue</small></label><label class="rgc-color-option" title="Royal Blue"><input type="radio" name="editNameColor" value="#2563eb"><span style="--swatch:#2563eb"></span><small>Royal Blue</small></label><label class="rgc-color-option" title="Emerald"><input type="radio" name="editNameColor" value="#42d39b"><span style="--swatch:#42d39b"></span><small>Emerald</small></label><label class="rgc-color-option" title="Neon Mint"><input type="radio" name="editNameColor" value="#00e5b0"><span style="--swatch:#00e5b0"></span><small>Neon Mint</small></label><label class="rgc-color-option" title="Violet"><input type="radio" name="editNameColor" value="#c7a6ff"><span style="--swatch:#c7a6ff"></span><small>Violet</small></label><label class="rgc-color-option" title="Magenta"><input type="radio" name="editNameColor" value="#e879f9"><span style="--swatch:#e879f9"></span><small>Magenta</small></label><label class="rgc-color-option" title="Rose"><input type="radio" name="editNameColor" value="#ff9ec4"><span style="--swatch:#ff9ec4"></span><small>Rose</small></label><label class="rgc-color-option" title="Silver"><input type="radio" name="editNameColor" value="#b8c4d6"><span style="--swatch:#b8c4d6"></span><small>Silver</small></label><label class="rgc-color-option" title="Pure White"><input type="radio" name="editNameColor" value="#ffffff"><span style="--swatch:#ffffff"></span><small>Pure White</small></label></div></div></details><div class="rgc-text-format"><label class="rgc-control-label">Text format</label><label class="rgc-format-option"><input id="editNameBold" type="checkbox"><b>B</b> Bold</label><label class="rgc-format-option"><input id="editNameItalic" type="checkbox"><i>I</i> Italic</label></div></div></div><div class="rgc-name-preview-wrap"><small>LIVE PREVIEW</small><div id="rgcNameStylePreview">${escText(state.profile.display_name||'Your Name')} <span class="rgc-verified-badge">✓</span></div></div></section>`:''}<div class="field wide"><label>Bio</label><textarea id="editBio">${escText(state.profile.bio||'')}</textarea></div><div class="field"><label>Profile Picture (PNG / JPEG / WebP${isVerifiedProfile(state.profile)?' / GIF':''})</label><input id="editAvatar" type="file" accept="image/png,image/jpeg,image/webp${isVerifiedProfile(state.profile)?',image/gif':''}"></div><div class="field"><label>Cover Photo (PNG / JPEG / WebP${isVerifiedProfile(state.profile)?' / GIF':''})</label><input id="editCover" type="file" accept="image/png,image/jpeg,image/webp${isVerifiedProfile(state.profile)?',image/gif':''}"></div></form>`,`<button class="btn secondary" data-close="1">Cancel</button><button class="btn" id="saveProfile">Save Changes</button>`);
-   if(isVerifiedProfile(state.profile)){
+   modal('Edit Profile',`<form class="formgrid"><div class="field wide"><label>RGC Display Name</label><input id="editName" maxlength="40" value="${escText(state.profile.display_name)}"></div>${rgcCanCustomizeName(state.profile)?`<section class="field wide rgc-name-customizer"><div class="rgc-name-customizer-head"><div><label>Rank Reward Name Appearance</label><small class="muted">Your selected style will appear wherever your name is shown across RGC.</small></div><span class="tag live">Unlocked</span></div><div class="rgc-name-customizer-grid"><div><details class="rgc-style-dropdown" id="rgcFontDropdown"><summary><span>Font Style</span><b id="rgcSelectedFontLabel">Choose a font</b></summary><div class="rgc-dropdown-panel"><div class="rgc-font-grid"><label class="rgc-font-option" style="font-family:Inter,system-ui,sans-serif"><input type="radio" name="editNameFont" value="inter"><span>Inter</span><b class="rgc-font-sample">Gio</b></label><label class="rgc-font-option" style="font-family:Arial,sans-serif"><input type="radio" name="editNameFont" value="arial"><span>Arial</span><b class="rgc-font-sample">Gio</b></label><label class="rgc-font-option" style="font-family:Rajdhani,Arial,sans-serif"><input type="radio" name="editNameFont" value="rajdhani"><span>Rajdhani</span><b class="rgc-font-sample">Gio</b></label><label class="rgc-font-option" style="font-family:Georgia,serif"><input type="radio" name="editNameFont" value="georgia"><span>Georgia</span><b class="rgc-font-sample">Gio</b></label><label class="rgc-font-option" style="font-family:Orbitron,Arial,sans-serif"><input type="radio" name="editNameFont" value="orbitron"><span>Orbitron</span><b class="rgc-font-sample">Gio</b></label><label class="rgc-font-option" style="font-family:Oxanium,Arial,sans-serif"><input type="radio" name="editNameFont" value="oxanium"><span>Oxanium</span><b class="rgc-font-sample">Gio</b></label><label class="rgc-font-option" style="font-family:'Russo One',Arial,sans-serif"><input type="radio" name="editNameFont" value="russo"><span>Russo One</span><b class="rgc-font-sample">Gio</b></label><label class="rgc-font-option" style="font-family:'Chakra Petch',Arial,sans-serif"><input type="radio" name="editNameFont" value="chakra"><span>Chakra Petch</span><b class="rgc-font-sample">Gio</b></label><label class="rgc-font-option" style="font-family:'Exo 2',Arial,sans-serif"><input type="radio" name="editNameFont" value="exo"><span>Exo 2</span><b class="rgc-font-sample">Gio</b></label><label class="rgc-font-option" style="font-family:Teko,Arial,sans-serif"><input type="radio" name="editNameFont" value="teko"><span>Teko</span><b class="rgc-font-sample">Gio</b></label><label class="rgc-font-option" style="font-family:'Black Ops One',Impact,sans-serif"><input type="radio" name="editNameFont" value="blackops"><span>Black Ops One</span><b class="rgc-font-sample">Gio</b></label><label class="rgc-font-option" style="font-family:Audiowide,Arial,sans-serif"><input type="radio" name="editNameFont" value="audiowide"><span>Audiowide</span><b class="rgc-font-sample">Gio</b></label><label class="rgc-font-option" style="font-family:Bungee,Impact,sans-serif"><input type="radio" name="editNameFont" value="bungee"><span>Bungee</span><b class="rgc-font-sample">Gio</b></label><label class="rgc-font-option" style="font-family:Impact,Haettenschweiler,Arial Narrow Bold,sans-serif"><input type="radio" name="editNameFont" value="impact"><span>Impact</span><b class="rgc-font-sample">Gio</b></label><label class="rgc-font-option" style="font-family:'Trebuchet MS',Arial,sans-serif"><input type="radio" name="editNameFont" value="trebuchet"><span>Trebuchet MS</span><b class="rgc-font-sample">Gio</b></label></div></div></details></div><div><details class="rgc-style-dropdown" id="rgcColorDropdown"><summary><span>Text Color</span><b id="rgcSelectedColorLabel">Choose a color</b></summary><div class="rgc-dropdown-panel"><div class="rgc-color-grid"><label class="rgc-color-option" title="Default White"><input type="radio" name="editNameColor" value="#f3f4f8"><span style="--swatch:#f3f4f8"></span><small>Default White</small></label><label class="rgc-color-option" title="RGC Red"><input type="radio" name="editNameColor" value="#ff405b"><span style="--swatch:#ff405b"></span><small>RGC Red</small></label><label class="rgc-color-option" title="Crimson"><input type="radio" name="editNameColor" value="#ff1744"><span style="--swatch:#ff1744"></span><small>Crimson</small></label><label class="rgc-color-option" title="Flame Orange"><input type="radio" name="editNameColor" value="#ff6b35"><span style="--swatch:#ff6b35"></span><small>Flame Orange</small></label><label class="rgc-color-option" title="Amber"><input type="radio" name="editNameColor" value="#ff9f43"><span style="--swatch:#ff9f43"></span><small>Amber</small></label><label class="rgc-color-option" title="Gold"><input type="radio" name="editNameColor" value="#f3c76a"><span style="--swatch:#f3c76a"></span><small>Gold</small></label><label class="rgc-color-option" title="Yellow"><input type="radio" name="editNameColor" value="#ffe66d"><span style="--swatch:#ffe66d"></span><small>Yellow</small></label><label class="rgc-color-option" title="Electric Blue"><input type="radio" name="editNameColor" value="#61b8ff"><span style="--swatch:#61b8ff"></span><small>Electric Blue</small></label><label class="rgc-color-option" title="Royal Blue"><input type="radio" name="editNameColor" value="#2563eb"><span style="--swatch:#2563eb"></span><small>Royal Blue</small></label><label class="rgc-color-option" title="Emerald"><input type="radio" name="editNameColor" value="#42d39b"><span style="--swatch:#42d39b"></span><small>Emerald</small></label><label class="rgc-color-option" title="Neon Mint"><input type="radio" name="editNameColor" value="#00e5b0"><span style="--swatch:#00e5b0"></span><small>Neon Mint</small></label><label class="rgc-color-option" title="Violet"><input type="radio" name="editNameColor" value="#c7a6ff"><span style="--swatch:#c7a6ff"></span><small>Violet</small></label><label class="rgc-color-option" title="Magenta"><input type="radio" name="editNameColor" value="#e879f9"><span style="--swatch:#e879f9"></span><small>Magenta</small></label><label class="rgc-color-option" title="Rose"><input type="radio" name="editNameColor" value="#ff9ec4"><span style="--swatch:#ff9ec4"></span><small>Rose</small></label><label class="rgc-color-option" title="Silver"><input type="radio" name="editNameColor" value="#b8c4d6"><span style="--swatch:#b8c4d6"></span><small>Silver</small></label><label class="rgc-color-option" title="Pure White"><input type="radio" name="editNameColor" value="#ffffff"><span style="--swatch:#ffffff"></span><small>Pure White</small></label></div></div></details><div class="rgc-text-format"><label class="rgc-control-label">Text format</label><label class="rgc-format-option"><input id="editNameBold" type="checkbox"><b>B</b> Bold</label><label class="rgc-format-option"><input id="editNameItalic" type="checkbox"><i>I</i> Italic</label></div></div></div><div class="rgc-name-preview-wrap"><small>LIVE PREVIEW</small><div id="rgcNameStylePreview">${escText(state.profile.display_name||'Your Name')} <span class="rgc-verified-badge">✓</span></div></div></section>`:''}<div class="field wide"><label>Bio</label><textarea id="editBio">${escText(state.profile.bio||'')}</textarea></div><div class="field"><label>Profile Picture (PNG / JPEG / WebP${rgcCanUseAnimatedProfile(state.profile)?' / GIF':''})</label><input id="editAvatar" type="file" accept="image/png,image/jpeg,image/webp${rgcCanUseAnimatedProfile(state.profile)?',image/gif':''}"></div><div class="field"><label>Cover Photo (PNG / JPEG / WebP${rgcCanCustomizeName(state.profile)?' / GIF':''})</label><input id="editCover" type="file" accept="image/png,image/jpeg,image/webp${rgcCanUseAnimatedProfile(state.profile)?',image/gif':''}"></div></form>`,`<button class="btn secondary" data-close="1">Cancel</button><button class="btn" id="saveProfile">Save Changes</button>`);
+   if(rgcCanCustomizeName(state.profile)){
      const fontInput=()=>document.querySelector('input[name="editNameFont"]:checked');
      const colorInput=()=>document.querySelector('input[name="editNameColor"]:checked');
      const savedFont=RGC_NAME_FONTS[state.profile.display_name_font]?state.profile.display_name_font:'inter';
@@ -2774,11 +2798,11 @@ document.addEventListener('DOMContentLoaded',rgcV4Init);
        let avatar_url=state.profile.avatar_url,cover_url=state.profile.cover_url;
        const af=$id('editAvatar').files[0],cf=$id('editCover').files[0];
        const isGifFile=f=>!!f&&(String(f.type||'').toLowerCase()==='image/gif'||/\.gif$/i.test(f.name||''));
-       if(!isVerifiedProfile(state.profile)&&(isGifFile(af)||isGifFile(cf)))throw new Error('Animated GIF profile pictures and cover photos are available only to verified accounts.');
+       if(!rgcCanUseAnimatedProfile(state.profile)&&(isGifFile(af)||isGifFile(cf)))throw new Error('Animated GIF avatars and cover photos unlock at RGC Vanguard (Level 200).');
        if(af)avatar_url=await uploadFile(af,'profile-media');if(cf)cover_url=await uploadFile(cf,'profile-media');
        const display_name=$id('editName').value.trim(),bio=$id('editBio').value.trim();
        const profileUpdate={display_name,bio,avatar_url,cover_url,updated_at:new Date().toISOString()};
-       if(isVerifiedProfile(state.profile)){
+       if(rgcCanCustomizeName(state.profile)){
          profileUpdate.display_name_font=document.querySelector('input[name="editNameFont"]:checked')?.value||'inter';
          profileUpdate.display_name_color=document.querySelector('input[name="editNameColor"]:checked')?.value||'#f3f4f8';
          profileUpdate.display_name_bold=$id('editNameBold').checked;
@@ -3740,7 +3764,7 @@ async function loadChatMessages(id){
        }catch(x){err(x);}
      };
    });
-   const beat=async()=>{if(!state.user||state.isGuest)return;const {error:presenceBeatError}=await sb.rpc('rgc_presence_heartbeat');if(presenceBeatError){console.warn('Presence heartbeat RPC unavailable; using legacy heartbeat:',presenceBeatError.message);await sb.from('rgc_dm_presence').upsert({user_id:state.user.id,last_seen_at:new Date().toISOString(),typing_conversation_id:null,typing_until:null});}await rgcRefreshPresence(true);const {data:mine}=await sb.from('rgc_dm_conversations').select('id').or(`user_one.eq.${state.user.id},user_two.eq.${state.user.id}`);const ids=(mine||[]).map(x=>x.id);if(ids.length)await sb.from('rgc_dm_messages').update({delivered_at:new Date().toISOString()}).in('conversation_id',ids).neq('sender_id',state.user.id).is('delivered_at',null);};
+   const beat=async()=>{if(!state.user||state.isGuest)return;const {error:presenceBeatError}=await sb.rpc('rgc_presence_heartbeat',{p_session_id:RGC_PRESENCE_SESSION_ID});if(presenceBeatError){console.warn('RGC session presence heartbeat failed:',presenceBeatError.message);}await rgcRefreshPresence(true);const {data:mine}=await sb.from('rgc_dm_conversations').select('id').or(`user_one.eq.${state.user.id},user_two.eq.${state.user.id}`);const ids=(mine||[]).map(x=>x.id);if(ids.length)await sb.from('rgc_dm_messages').update({delivered_at:new Date().toISOString()}).in('conversation_id',ids).neq('sender_id',state.user.id).is('delivered_at',null);};
    // Keep the signed-in user's heartbeat fresh and poll the permission-filtered
    // presence RPC frequently. Direct table subscriptions cannot expose other
    // users' rows under the privacy-preserving RLS policy, so this RPC poll is the
@@ -3996,7 +4020,7 @@ async function loadChatMessages(id){
    if(!isDeveloper()){out.innerHTML='<div class="empty">Developer access required.</div>';return;}
    out.innerHTML=`<div class="sectionhead"><div><h2>Create Account</h2><p>Create a Staff or Player account. Staff permissions can be assigned after creation.</p></div></div>
    <form id="rgcV53CreateAccount" class="formgrid">
-    <div class="field"><label>Account Type</label><select id="rgcNewAccountType"><option value="staff">Staff</option><option value="player">Player</option></select></div>
+    <div class="field"><label>Account Type</label><select id="rgcNewAccountType"><option value="staff">Staff</option><option value="player">Player</option><option value="developer">Developer</option></select></div>
     <div class="field"><label>Account ID</label><input id="rgcNewAccountId" required minlength="3" maxlength="32" pattern="[A-Za-z0-9._-]+" placeholder="Unique account ID"></div>
     <div class="field wide"><label>Display Name</label><input id="rgcNewDisplayName" required maxlength="40"></div>
     <div class="field"><label>Temporary Password</label><input id="rgcNewPassword" type="password" required minlength="8" autocomplete="new-password"></div>
@@ -4240,8 +4264,8 @@ async function loadChatMessages(id){
 
 
   // V5.3 Developer Tab refinement. Kept additive so the approved dashboard panels remain intact.
-  const RGC_PRIMARY_DEVELOPER_ID='8c1a9661-53ed-4d67-8cb1-23a04d002b2f';
-  const rgcDeveloperOnly=()=>!!state.user&&state.user.id===RGC_PRIMARY_DEVELOPER_ID&&isDeveloper();
+  const RGC_PRIMARY_DEVELOPER_ID='8c1a9661-53ed-4d67-8cb1-23a04d002b2f';window.RGC_PRIMARY_DEVELOPER_ID=RGC_PRIMARY_DEVELOPER_ID;
+  const rgcDeveloperOnly=()=>!!state.user&&isDeveloper();
   rgcV4.credentialTab='staff';
   const developerView=document.getElementById('view-accountManagement');
   const developerNav=document.querySelectorAll('[data-view="accountManagement"]');
@@ -4351,14 +4375,16 @@ async function loadChatMessages(id){
       const tab=rgcV4.credentialTab||'staff';
       out.innerHTML='<div class="empty">Loading credentials…</div>';
       try{
-        const [pRes,urRes,catRes,legacyRes]=await Promise.all([
+        const [pRes,urRes,catRes,legacyRes,adminRes,delegateRes]=await Promise.all([
           sb.from('profiles').select('user_id,account_id,display_name,account_type,public_role_title,role_category,account_status,avatar_url,created_at,is_verified,display_name_font,display_name_color,display_name_bold,display_name_italic').order('created_at',{ascending:false}).limit(500),
           sb.from('rgc_user_roles').select('user_id,role_id,region_id'),
           sb.from('rgc_role_catalog').select('id,role_category,role_title,region_slug,is_active'),
-          sb.from('staff_role_assignments').select('user_id,region_id,role_title')
+          sb.from('staff_role_assignments').select('user_id,region_id,role_title'),
+          sb.from('staff_admin_assignments').select('user_id,admin_role'),
+          sb.from('rgc_developer_delegates').select('user_id').eq('active',true)
         ]);
         if(pRes.error)throw pRes.error;if(urRes.error)throw urRes.error;if(catRes.error)throw catRes.error;
-        const people=pRes.data||[],userRoles=urRes.data||[],catalog=catRes.data||[],legacy=legacyRes.error?[]:(legacyRes.data||[]),defs=new Map(catalog.map(r=>[String(r.id),r]));
+        const people=pRes.data||[],userRoles=urRes.data||[],catalog=catRes.data||[],legacy=legacyRes.error?[]:(legacyRes.data||[]),adminRows=adminRes.error?[]:(adminRes.data||[]),delegateRows=delegateRes.error?[]:(delegateRes.data||[]),adminByUser=new Map(adminRows.map(x=>[String(x.user_id),x.admin_role])),delegateSet=new Set(delegateRows.map(x=>String(x.user_id))),defs=new Map(catalog.map(r=>[String(r.id),r]));
         const roleByUser=new Map();
         userRoles.forEach(a=>{const r=defs.get(String(a.role_id));if(!r)return;const arr=roleByUser.get(a.user_id)||[];arr.push({...r,region_id:a.region_id});roleByUser.set(a.user_id,arr);});
         legacy.forEach(a=>{const arr=roleByUser.get(a.user_id)||[];arr.push({role_title:a.role_title,role_category:'Regional Staff',region_id:a.region_id});roleByUser.set(a.user_id,arr);});
@@ -4378,7 +4404,7 @@ async function loadChatMessages(id){
             {title:'RGC Community Staff',test:(p,rs)=>rs.some(r=>/community/i.test((r.role_category||'')+' '+(r.role_title||'')))||/community/i.test(String(p.public_role_title||''))}
           ];
           const assigned=new Set();let html='';
-          groups.forEach(g=>{const rows=staff.filter(p=>{const rs=roleByUser.get(p.user_id)||[];return g.test(p,rs)&&!assigned.has(p.user_id)});rows.forEach(p=>assigned.add(p.user_id));html+=`<section class="rgc-role-category"><h4>${g.title}</h4>${rows.map(p=>`<div class="rgc-account-row rgc-account-row-actions" data-managed-user="${esc(p.user_id)}"><img class="avatar" src="${avatarSrc(p)}"><div class="grow"><strong>${displayNameMarkup(p,'Unnamed')}${verifiedBadge(p)}</strong><small>${esc(p.account_id||'No Account ID')} · ${esc(roleText(p))} · ${esc(p.account_status||'active')}</small></div><div class="rgc-account-actions"><button class="btn secondary small" type="button" data-managed-action="${String(p.account_status||'active').toLowerCase()==='suspended'?'restore':'suspend'}" ${p.account_type==='developer'?'disabled title="Developer accounts are protected"':''}>${String(p.account_status||'active').toLowerCase()==='suspended'?'Restore Account':'Suspend Account'}</button><button class="btn secondary small" type="button" data-managed-action="edit" ${p.account_type==='developer'?'disabled title="Developer accounts are protected"':''}>Edit</button><button class="btn ghost small icon-delete" type="button" title="Delete account" aria-label="Delete account" data-managed-action="delete" ${p.account_type==='developer'?'disabled title="Developer accounts are protected"':''}><svg viewBox="0 0 24 24" aria-hidden="true" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M8 6V4h8v2m3 0-1 14H6L5 6m4 4v6m6-6v6"/></svg></button></div></div>`).join('')||'<div class="muted">No accounts in this category.</div>'}</section>`;});
+          groups.forEach(g=>{const rows=staff.filter(p=>{const rs=roleByUser.get(p.user_id)||[];return g.test(p,rs)&&!assigned.has(p.user_id)});rows.forEach(p=>assigned.add(p.user_id));html+=`<section class="rgc-role-category"><h4>${g.title}</h4>${rows.map(p=>`<div class="rgc-account-row rgc-account-row-actions ${String(p.user_id)===RGC_PRIMARY_DEVELOPER_ID?'rgc-main-developer-row':''}" data-managed-user="${esc(p.user_id)}" ${String(p.user_id)===RGC_PRIMARY_DEVELOPER_ID?'data-main-developer="true"':''}><img class="avatar" src="${avatarSrc(p)}"><div class="grow"><strong>${displayNameMarkup(p,'Unnamed')}${verifiedBadge(p)}</strong><small>${esc(p.account_id||'No Account ID')} · ${esc(roleText(p))} · ${esc(p.account_status||'active')}</small></div><div class="rgc-account-actions">${p.account_type==='staff'&&String(p.account_status||'active').toLowerCase()==='active'&&/^(Executive|Senior Global Admin|Global Admin)$/i.test(String(adminByUser.get(String(p.user_id))||''))&&isMainDeveloper()?`<label class="rgc-dev-access-toggle" title="Grant full Developer Tab access"><input type="checkbox" data-rgc-developer-access="${esc(p.user_id)}" ${delegateSet.has(String(p.user_id))?'checked':''}><span>Developer Access</span></label>`:''}${String(p.user_id)===RGC_PRIMARY_DEVELOPER_ID?`<button class="btn secondary small ${isMainDeveloper()?'':'rgc-protected-action'}" type="button" data-managed-action="edit" ${isMainDeveloper()?'':'aria-disabled="true" title="Main Developer account is protected"'}>Edit</button>`:`<button class="btn secondary small" type="button" data-managed-action="${String(p.account_status||'active').toLowerCase()==='suspended'?'restore':'suspend'}">${String(p.account_status||'active').toLowerCase()==='suspended'?'Restore Account':'Suspend Account'}</button><button class="btn secondary small" type="button" data-managed-action="edit">Edit</button><button class="btn ghost small icon-delete" type="button" title="Delete account" aria-label="Delete account" data-managed-action="delete"><svg viewBox="0 0 24 24" aria-hidden="true" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M8 6V4h8v2m3 0-1 14H6L5 6m4 4v6m6-6v6"/></svg></button>`}</div></div>`).join('')||'<div class="muted">No accounts in this category.</div>'}</section>`;});
           out.innerHTML=`<div class="sectionhead"><div><h2>Staff Credentials</h2><p>${staff.length} staff accounts · grouped by assigned role</p></div><input id="rgcV4AccountSearch" placeholder="Search staff…"></div><div id="rgcV4AccountList">${html}</div>`;
         }
         const search=document.getElementById('rgcV4AccountSearch');search?.addEventListener('input',()=>{const q=search.value.toLowerCase();document.querySelectorAll('#rgcV4AccountList .rgc-account-row').forEach(row=>row.classList.toggle('hidden',!row.textContent.toLowerCase().includes(q)));document.querySelectorAll('#rgcV4AccountList .rgc-role-category').forEach(group=>group.classList.toggle('hidden',!group.querySelector('.rgc-account-row:not(.hidden)')));});
@@ -4980,16 +5006,17 @@ postMarkup = function(posts){
 // V5.5.1 — Developer-only full account editor, modeled on the Asia Events centered modal.
 async function rgcOpenFullAccountEditor(userId){
   if(!isDeveloper()||!state.user)throw new Error('Developer access is required.');
-  const [pr,rr,ur,rc,pc]=await Promise.all([
+  const [pr,bg,rr,ur,rc,pc]=await Promise.all([
     sb.from('profiles').select('user_id,account_id,display_name,account_type,account_status,public_role_title,role_category,avatar_url,is_verified,display_name_font,display_name_color,display_name_bold,display_name_italic').eq('user_id',userId).single(),
+    sb.from('rgc_user_badge_grants').select('badge_key,grant_kind,expires_at').eq('user_id',userId),
     sb.from('rgc_user_roles').select('id,role_id,region_id').eq('user_id',userId),
     sb.from('rgc_user_permissions').select('id,permission_key,enabled,region_id').eq('user_id',userId),
     sb.from('rgc_role_catalog').select('id,role_category,role_title,region_slug,is_active').eq('is_active',true).order('role_category').order('role_title'),
     sb.from('rgc_permission_catalog').select('permission_key,panel,permission_label').order('panel').order('permission_label')
   ]);
-  for(const x of [pr,rr,ur,rc,pc])if(x.error)throw x.error;
-  const p=pr.data,roles=rr.data||[],perms=ur.data||[],catalog=rc.data||[],permCatalog=pc.data||[];
-  if(!p||p.account_type==='developer')throw new Error('The Developer account is protected.');
+  for(const x of [pr,bg,rr,ur,rc,pc])if(x.error)throw x.error;
+  const p=pr.data,badgeGrants=bg.data||[],roles=rr.data||[],perms=ur.data||[],catalog=rc.data||[],permCatalog=pc.data||[];
+  if(!p)throw new Error('Account not found.');if(String(p.user_id)===RGC_PRIMARY_DEVELOPER_ID&&!isMainDeveloper()){modal('Developer Account Protected','This is the main Developer account. Delegated Developers cannot modify, suspend, or delete it. Only the main Developer can manage this account.','<button class="btn" id="rgcMainDeveloperProtectedOk">Understood</button>');document.getElementById('rgcMainDeveloperProtectedOk')?.addEventListener('click',closeModal,{once:true});return;}
   const globalRole=roles.find(x=>x.region_id===null);
   const enabled=new Set(perms.filter(x=>x.region_id===null&&x.enabled).map(x=>x.permission_key));
   const overlay=document.createElement('div');overlay.className='rgc-account-editor-overlay';overlay.setAttribute('role','dialog');overlay.setAttribute('aria-modal','true');
@@ -4998,10 +5025,10 @@ async function rgcOpenFullAccountEditor(userId){
     <form data-account-form><div class="rgc-account-editor-grid">
       <label>Display Name<input name="display_name" maxlength="40" required></label>
       <label>Account ID<input name="account_id" maxlength="32" required pattern="[A-Za-z0-9._-]+"></label>
-      <label>Account Type<select name="account_type"><option value="staff">Staff</option><option value="player">Player</option></select></label>
+      <label>Account Type<select name="account_type"><option value="staff">Staff</option><option value="player">Player</option><option value="developer">Developer</option></select></label>
       <label>Account Status<select name="account_status"><option value="active">Active</option><option value="suspended">Suspended</option><option value="pending">Pending</option></select></label>
       <label class="wide">Assigned Global Role<select name="role_id"><option value="">No global role assigned</option>${catalog.filter(x=>!x.region_slug).map(r=>`<option value="${r.id}">${esc(r.role_category||'General')} · ${esc(r.role_title)}</option>`).join('')}</select><small class="muted">Existing regional role assignments are retained.</small></label>
-      <label class="wide rgc-account-verified-control"><input type="checkbox" name="is_verified"><span><strong>Verified Account</strong><small class="muted" style="display:block">Show the verified badge beside this account's name wherever it appears across the dashboard.</small></span></label>
+      <div class="wide rgc-rank-admin-control"><strong>Permanent Rank Badges</strong><small class="muted">Grant or remove rank badges independently of the user's actual EXP level. Perks from the highest active badge are cumulative.</small><div class="rgc-rank-admin-grid">${[['recruit','RGC Recruit · Rank I'],['vanguard','RGC Vanguard · Rank II'],['elite','RGC Elite · Rank III'],['champion','RGC Champion · Rank IV'],['legend','RGC Legend · Rank V']].map(([key,label])=>`<label><input type="checkbox" name="badge_rank" value="${key}" ${badgeGrants.some(x=>x.badge_key===key&&x.grant_kind==='permanent'&&!x.expires_at)?'checked':''}><span>${label}</span></label>`).join('')}</div><button type="button" class="btn secondary small" data-open-temporary-badges="${esc(userId)}">＋ Temporary / Promo Badge</button></div>
     </div>
     <div class="rgc-account-editor-access"><div class="sectionhead"><div><h3>Account Access</h3><p class="muted">Select the actions this account is allowed to perform.</p></div></div>
       <div class="rgc-account-editor-permissions">${permCatalog.map(x=>`<label><input type="checkbox" name="permission" value="${esc(x.permission_key)}" ${enabled.has(x.permission_key)?'checked':''}><span><small>${esc(x.panel)} · </small>${esc(x.permission_label)}</span></label>`).join('')||'<p class="muted">No individual permissions are configured.</p>'}</div>
@@ -5011,16 +5038,16 @@ async function rgcOpenFullAccountEditor(userId){
   document.body.append(overlay);
   const q=s=>overlay.querySelector(s),form=q('[data-account-form]');
   form.elements.display_name.value=p.display_name||'';form.elements.account_id.value=p.account_id||'';
-  form.elements.account_type.value=p.account_type||'staff';form.elements.account_status.value=p.account_status||'active';
-  form.elements.role_id.value=globalRole?.role_id||'';form.elements.is_verified.checked=p.is_verified===true;
+  form.elements.account_type.value=p.account_type||'staff';form.elements.account_status.value=p.account_status||'active';if(String(p.user_id)===RGC_PRIMARY_DEVELOPER_ID){form.elements.account_type.disabled=true;form.elements.account_status.disabled=true;}
+  form.elements.role_id.value=globalRole?.role_id||'';
   const close=()=>overlay.remove();q('[data-close]').onclick=close;q('[data-cancel]').onclick=close;
   q('[data-toggle-password]').onclick=()=>{const f=form.elements.password;f.type=f.type==='password'?'text':'password';q('[data-toggle-password]').textContent=f.type==='password'?'Show':'Hide';};
   overlay.addEventListener('click',e=>{if(e.target===overlay)close();});
   form.onsubmit=async e=>{
     e.preventDefault();if(!isDeveloper())return;
     const save=q('[data-save]');save.disabled=true;save.textContent='Saving…';q('[data-account-status]').textContent='Updating account securely…';
-    const payload={user_id:userId,account_id:form.elements.account_id.value.trim(),display_name:form.elements.display_name.value.trim(),account_type:form.elements.account_type.value,account_status:form.elements.account_status.value,role_id:form.elements.role_id.value||null,permissions:[...form.querySelectorAll('input[name="permission"]:checked')].map(x=>x.value),is_verified:form.elements.is_verified.checked,password:form.elements.password.value};
-    try{const {data,error}=await sb.functions.invoke('rgc-admin-manage-account',{body:payload});if(error)throw error;if(data?.error)throw new Error(data.error);state.profiles[userId]={...(state.profiles[userId]||p),...payload,is_verified:payload.is_verified};if(state.profile?.user_id===userId)state.profile={...state.profile,is_verified:payload.is_verified};close();await rgcV4LoadAccounts();toast('Account updated successfully.');}
+    const payload={user_id:userId,account_id:form.elements.account_id.value.trim(),display_name:form.elements.display_name.value.trim(),account_type:form.elements.account_type.value,account_status:form.elements.account_status.value,role_id:form.elements.role_id.value||null,permissions:[...form.querySelectorAll('input[name="permission"]:checked')].map(x=>x.value),is_verified:p.is_verified===true,password:form.elements.password.value};
+    try{const {data,error}=await sb.functions.invoke('rgc-admin-manage-account',{body:payload});if(error)throw error;if(data?.error)throw new Error(data.error);const badgeKeys=[...form.querySelectorAll('input[name="badge_rank"]:checked')].map(x=>x.value);const {error:badgeError}=await sb.rpc('rgc_admin_sync_badges',{p_user_id:userId,p_badge_keys:badgeKeys,p_is_temporary:false,p_expires_at:null});if(badgeError)throw badgeError;await window.rgcRefreshBadges?.();const safeProfilePatch={user_id:userId,account_id:payload.account_id,display_name:payload.display_name,account_type:payload.account_type,account_status:payload.account_status,is_verified:payload.is_verified};state.profiles[userId]={...(state.profiles[userId]||p),...safeProfilePatch};if(state.profile?.user_id===userId)state.profile={...state.profile,...safeProfilePatch};close();await rgcV4LoadAccounts();toast('Account updated successfully.');}
     catch(error){q('[data-account-status]').textContent=error.message||'Account update failed.';save.disabled=false;save.textContent='Save Changes';}
   };
 }
@@ -5040,7 +5067,9 @@ document.addEventListener('click',async e=>{
   const uid=row.getAttribute('data-managed-user');
   const name=row.querySelector('.grow strong')?.textContent||'this account';
   const action=btn.getAttribute('data-managed-action');
-  if(!uid||btn.disabled)return;
+  if(!uid)return;
+  if(row.dataset.mainDeveloper==='true'&&!isMainDeveloper()){modal('Developer Account Protected','This is the main Developer account. Delegated Developers cannot modify, suspend, or delete it. Only the main Developer can manage this account.','<button class="btn" id="rgcMainDeveloperProtectedOk">Understood</button>');document.getElementById('rgcMainDeveloperProtectedOk')?.addEventListener('click',closeModal,{once:true});return;}
+  if(btn.disabled)return;
   try{
    if(action==='suspend'||action==='restore'){
     const next=action==='suspend'?'suspended':'active';
@@ -5975,6 +6004,49 @@ function rgcSwitchPrizeTab(tab){state.prizeTab=tab;$$('[data-prizetab]').forEach
 })();
 })();
 </script>
+<style id="rgc-rank-guide-modal-style">
+.rgc-get-verified-nav{display:inline-flex!important;align-items:center;justify-content:center;gap:7px;flex:0 0 auto;white-space:nowrap;padding:10px 15px!important;border:1px solid #ff4166!important;border-radius:11px!important;background:linear-gradient(120deg,#e91e4f,#8f092c)!important;color:#fff!important;font:900 12px/1.1 Rajdhani,Arial,sans-serif!important;letter-spacing:.01em;box-shadow:0 0 14px rgba(255,36,83,.32),inset 0 1px 0 rgba(255,255,255,.15)!important;cursor:pointer;transition:transform .18s ease,box-shadow .18s ease}
+.rgc-get-verified-nav>span:first-child{font-size:16px;color:#ffd36e;text-shadow:0 0 7px rgba(255,211,110,.5)}
+.rgc-get-verified-nav:hover,.rgc-get-verified-nav:focus-visible{transform:translateY(-1px);box-shadow:0 0 20px rgba(255,36,83,.58),inset 0 1px 0 rgba(255,255,255,.18)!important;outline:none}
+@media(max-width:560px){.rgc-get-verified-nav{padding:9px 10px!important;font-size:11px!important;gap:5px}.rgc-get-verified-nav>span:first-child{font-size:14px}}
+.rgc-rank-guide-overlay{position:fixed;inset:0;z-index:12000;display:grid;place-items:center;padding:18px;background:rgba(2,4,9,.84);backdrop-filter:blur(8px)}
+.rgc-rank-guide-dialog{width:min(900px,100%);max-height:90vh;overflow:auto;padding:24px;border:1px solid rgba(237,49,85,.72);border-radius:18px;background:radial-gradient(ellipse at 90% 0%,rgba(173,26,62,.22),transparent 42%),linear-gradient(145deg,#17131d,#0b0f17 72%);box-shadow:0 0 42px rgba(237,49,85,.24),0 24px 80px #000b;color:#f5f6fa}
+.rgc-rank-guide-head{display:flex;align-items:flex-start;justify-content:space-between;gap:16px}.rgc-rank-guide-head h2{margin:4px 0 6px;font-size:26px}.rgc-rank-guide-head p{margin:0;color:#aebbd0}.rgc-rank-guide-close{width:36px;height:36px;border:1px solid #394254;border-radius:10px;background:#151b27;color:#fff;font-size:22px;cursor:pointer}
+.rgc-rank-guide-current{margin:16px 0;padding:12px 14px;border:1px solid #493044;border-radius:12px;background:#160f19;color:#e7dbe3}.rgc-rank-guide-grid{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:10px;margin-top:14px}.rgc-rank-guide-card{min-width:0;padding:13px 11px;border:1px solid var(--rank-border,#394254);border-radius:12px;background:linear-gradient(155deg,var(--rank-bg,#171c29),#0d1119 78%);box-shadow:inset 0 0 20px var(--rank-glow,transparent)}.rgc-rank-guide-card .rank-mark{display:grid;place-items:center;width:38px;height:42px;margin-bottom:10px;clip-path:polygon(50% 0,94% 17%,88% 72%,50% 100%,12% 72%,6% 17%);background:linear-gradient(145deg,var(--rank-border),var(--rank-bg));color:#fff;font:900 17px Orbitron,Arial,sans-serif;text-shadow:0 1px 3px #000}.rgc-rank-guide-card strong{display:block;color:var(--rank-text);font-size:13px}.rgc-rank-guide-card small{display:block;margin:3px 0 9px;color:#aebbd0;font-size:11px;font-weight:800}.rgc-rank-guide-card ul{margin:0;padding-left:15px;color:#d7deeb;font-size:11px;line-height:1.5}.rgc-rank-guide-note{margin:15px 0 0;padding:12px;border-radius:10px;background:#111824;color:#bac6d8;font-size:12px;line-height:1.55}
+@media(max-width:760px){.rgc-rank-guide-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.rgc-rank-guide-dialog{padding:17px}}
+@media(max-width:420px){.rgc-rank-guide-grid{grid-template-columns:1fr}}
+</style>
+<script id="rgc-rank-guide-modal-controller">
+(()=>{'use strict';
+const ranks=[
+ {key:'recruit',name:'RGC Recruit',level:100,perks:['Customize name font and color'],glow:'Silver'},
+ {key:'vanguard',name:'RGC Vanguard',level:200,perks:['Everything in Recruit','Animated GIF avatar and cover'],glow:'Azure'},
+ {key:'elite',name:'RGC Elite',level:300,perks:['Everything in Vanguard','Unlock 3 custom profile themes'],glow:'Violet'},
+ {key:'champion',name:'RGC Champion',level:400,perks:['Everything in Elite','Unlock 6 profile themes in total'],glow:'Gold'},
+ {key:'legend',name:'RGC Legend',level:500,perks:['Everything in Champion','Unlock all 10 profile themes','Verified rank status'],glow:'Crimson'}
+];
+function openGuide(){
+ const api=window.rgcShareAPI;if(!api?.state?.user||api.state.isGuest)return;
+ document.getElementById('rgcRankGuideOverlay')?.remove();
+ const uid=String(api.state.user.id),level=Number(window.rgcProgressCache?.[uid]?.level||1),total=Number(window.rgcProgressCache?.[uid]?.total_xp||0);
+ const overlay=document.createElement('div');overlay.id='rgcRankGuideOverlay';overlay.className='rgc-rank-guide-overlay';
+ overlay.innerHTML=`<section class="rgc-rank-guide-dialog" role="dialog" aria-modal="true" aria-labelledby="rgcRankGuideTitle"><header class="rgc-rank-guide-head"><div><div class="eyebrow">RGC PROGRESSION & REWARDS</div><h2 id="rgcRankGuideTitle">Your Path to RGC Legend</h2><p>Earn EXP through your activity and unlock each rank automatically as you reach its level milestone.</p></div><button class="rgc-rank-guide-close" type="button" aria-label="Close">×</button></header><div class="rgc-rank-guide-current"><strong>Your progress:</strong> Level ${level} · ${total.toLocaleString()} total EXP. Rank perks are cumulative, so every earlier reward stays unlocked as you advance.</div><div class="rgc-rank-guide-grid">${ranks.map((r,i)=>`<article class="rgc-rank-guide-card rgc-rank-${r.key}"><div class="rank-mark">R</div><strong>${r.name}</strong><small>LEVEL ${r.level} · ${r.glow.toUpperCase()} NAME GLOW</small><ul>${r.perks.map(x=>`<li>${x}</li>`).join('')}</ul></article>`).join('')}</div><p class="rgc-rank-guide-note"><strong>How to get there:</strong> Stay active across RGC Events & Community Dashboard — publish posts in R-Hub, react and engage with posts, share content, submit suggestions, and participate in community features. Each action awards EXP, and your progress bar tracks the EXP needed for your next level. No purchase is required. Your badge and unlocked perks update automatically when you reach a milestone.</p></section>`;
+ document.body.append(overlay);const close=()=>overlay.remove();overlay.querySelector('.rgc-rank-guide-close').addEventListener('click',close);overlay.addEventListener('click',e=>{if(e.target===overlay)close()});
+ }
+ function mountGlobalGetVerified(){
+  const actions=document.querySelector('.topactions');if(!actions)return;
+  let button=document.getElementById('rgcGetVerifiedBtn');
+  if(button&&button.closest('.profile-page-actions'))button.remove();
+  button=document.getElementById('rgcGetVerifiedBtn');
+  if(!button){button=document.createElement('button');button.type='button';button.id='rgcGetVerifiedBtn';button.className='rgc-get-verified-nav';button.innerHTML='<span aria-hidden="true">♛</span><span>Get Verified</span>';button.title='Explore RGC rank badges and rewards';button.setAttribute('aria-label','Get Verified — view rank badges and rewards');}
+  if(button.parentElement!==actions){const presence=actions.querySelector('#rgcPresenceButton');actions.insertBefore(button,presence||actions.firstChild)}
+  button.hidden=false;
+ }
+ mountGlobalGetVerified();
+ document.addEventListener('click',e=>{if(e.target.closest('#rgcGetVerifiedBtn')){e.preventDefault();openGuide()}});
+ document.addEventListener('keydown',e=>{if(e.key==='Escape')document.getElementById('rgcRankGuideOverlay')?.remove()});
+})();
+</script>
 <script id="rgc-v5100-premium-profile-module">
 (()=>{
 'use strict';
@@ -5993,17 +6065,23 @@ function rgcRenderPremiumProfileControls(profile,profileId){
   if(!view||!controls||!content||!card||!cover)return;
   const ownerId=String(state.user?.id||'');
   const isOwner=!!ownerId&&String(profileId||'')===ownerId;
+  /* Get Verified is mounted globally in the top navigation for every signed-in user. */
   const verified=api.isVerifiedProfile(profile);
-  const showControls=isOwner&&verified&&!state.isGuest;
+  const progression=window.rgcProgressCache?.[String(profileId)]||{};
+  const level=Number(progression.level||0);
+  const effectiveTier=window.rgcEffectiveBadgeTier?.(profile)|| (verified?5:0);
+  const themeCount=effectiveTier>=5?10:effectiveTier>=4?6:effectiveTier>=3?3:0;
+  const themeUnlocked=themeCount>0;
+  const showControls=isOwner&&!state.isGuest&&effectiveTier>=1;
   const theme=Object.prototype.hasOwnProperty.call(RGC_PREMIUM_THEMES,profile?.profile_theme)?profile.profile_theme:'crimson';
   const layout=profile?.profile_feed_layout==='grid'?'grid':'standard';
   const selected=RGC_PREMIUM_THEMES[theme];
   controls.innerHTML=showControls
-    ? `<div class="rgc-premium-controls-copy"><span class="rgc-premium-label">✦ VERIFIED PREMIUM PROFILE</span><strong>Customize your profile</strong><small>Choose from 10 exclusive Warcraft III-inspired themes. Each features its own character artwork, animated atmosphere and color identity.</small></div><div class="rgc-premium-control-groups"><div class="rgc-theme-picker"><label for="rgcPremiumTheme">Profile Theme</label><select id="rgcPremiumTheme" aria-label="Choose profile theme">${Object.entries(RGC_PREMIUM_THEMES).map(([key,item],index)=>`<option value="${key}" ${theme===key?'selected':''}>${String(index+1).padStart(2,'0')} · ${escPremium(item.label)}</option>`).join('')}</select><small id="rgcPremiumThemeDescription">${escPremium(selected.description)}</small></div><div class="rgc-layout-picker"><span>Feed Layout</span><div class="rgc-layout-switch" role="group" aria-label="Profile feed layout"><button type="button" data-rgc-layout="standard" class="${layout==='standard'?'active':''}">▤ Standard Feed</button><button type="button" data-rgc-layout="grid" class="${layout==='grid'?'active':''}">▦ Grid Layout</button></div></div></div>`
+    ? `<div class="rgc-premium-controls-copy"><span class="rgc-premium-label">✦ RGC RANK REWARDS · LEVEL ${level}</span><strong>Customize your profile</strong><small>${themeCount?`You have unlocked ${themeCount} of 10 Warcraft III-inspired profile themes.`:'Name font and color customization unlocked. Unlock your first 3 themes at RGC Elite (Rank III).'}</small></div><div class="rgc-premium-control-groups">${themeCount?`<div class="rgc-theme-picker"><label for="rgcPremiumTheme">Profile Theme</label><select id="rgcPremiumTheme" aria-label="Choose profile theme">${Object.entries(RGC_PREMIUM_THEMES).slice(0,themeCount).map(([key,item],index)=>`<option value="${key}" ${theme===key?'selected':''}>${String(index+1).padStart(2,'0')} · ${escPremium(item.label)}</option>`).join('')}</select><small id="rgcPremiumThemeDescription">${escPremium(selected.description)}</small></div><div class="rgc-layout-picker"><span>Feed Layout</span><div class="rgc-layout-switch" role="group" aria-label="Profile feed layout"><button type="button" data-rgc-layout="standard" class="${layout==='standard'?'active':''}">▤ Standard Feed</button><button type="button" data-rgc-layout="grid" class="${layout==='grid'?'active':''}">▦ Grid Layout</button></div></div>`:`<div class="rgc-theme-picker"><label>Profile Themes</label><small>Unlock your first 3 themes at Level 300 · RGC Elite.</small></div>`}</div>`
     : '';
   controls.classList.toggle('visible',showControls);
   controls.style.display=showControls?'flex':'none';
-  const themeKey=verified?theme:'default';
+  const themeKey=themeUnlocked?theme:'default';
   card.dataset.rgcTheme=themeKey; content.dataset.rgcTheme=themeKey; cover.dataset.rgcTheme=themeKey;
   // Keep a dedicated class hook for each complete visual composition.
   for(const node of [card,content,cover]){
@@ -6021,7 +6099,7 @@ function rgcRenderPremiumProfileControls(profile,profileId){
   }
   // The feed is a sibling of the profile card, so card-level CSS variables do
   // not cascade into it. Apply the selected theme tokens to BOTH surfaces.
-  for(const [node,active] of [[card,verified],[content,verified]]){
+  for(const [node,active] of [[card,themeUnlocked],[content,themeUnlocked]]){
     if(active){
       node.style.setProperty('--rgc-theme-accent',selected.accent);
       node.style.setProperty('--rgc-theme-glow',selected.glow);
@@ -6032,7 +6110,7 @@ function rgcRenderPremiumProfileControls(profile,profileId){
       node.style.removeProperty('--rgc-theme-base');
     }
   }
-  if(verified&&layout==='grid'){
+  if(themeUnlocked&&layout==='grid'){
     const ownPosts=(state.posts||[]).filter(post=>String(post.author_id)===String(profileId));
     content.innerHTML=window.rgcPremiumGridMarkup(ownPosts);
   }
@@ -6059,7 +6137,7 @@ function rgcOpenPremiumGridPost(postId){
 }
 function rgcPremiumOwnerCanCustomize(){
   const api=rgcPremiumApi();if(!api)return false;const state=api.state;
-  return !!state.user&&!state.isGuest&&String(state.profileTarget||state.user.id)===String(state.user.id)&&api.isVerifiedProfile(state.profile);
+  const tier=window.rgcEffectiveBadgeTier?.(state.profile)||(api.isVerifiedProfile(state.profile)?5:0);return !!state.user&&!state.isGuest&&String(state.profileTarget||state.user.id)===String(state.user.id)&&tier>=3;
 }
 document.addEventListener('click',event=>{
   const tile=event.target.closest('[data-rgc-grid-post]');if(tile){event.preventDefault();rgcOpenPremiumGridPost(tile.dataset.rgcGridPost);return;}
@@ -6071,7 +6149,7 @@ document.addEventListener('click',event=>{
 document.addEventListener('change',event=>{
   if(event.target.id!=='rgcPremiumTheme'||!rgcPremiumOwnerCanCustomize())return;
   const api=rgcPremiumApi(),state=api.state,sb=api.sb,select=event.target,theme=select.value;
-  if(!Object.prototype.hasOwnProperty.call(RGC_PREMIUM_THEMES,theme))return;select.disabled=true;
+  const apiForRank=rgcPremiumApi(),rankState=apiForRank?.state,rankTier=window.rgcEffectiveBadgeTier?.(rankState?.profile)||(apiForRank?.isVerifiedProfile(rankState?.profile)?5:0),maxThemes=rankTier>=5?10:rankTier>=4?6:rankTier>=3?3:0;if(!Object.prototype.hasOwnProperty.call(RGC_PREMIUM_THEMES,theme)||Object.keys(RGC_PREMIUM_THEMES).indexOf(theme)>=maxThemes)return;select.disabled=true;
   (async()=>{try{const {error}=await sb.from('profiles').update({profile_theme:theme,updated_at:new Date().toISOString()}).eq('user_id',state.user.id);if(error)throw error;state.profile={...(state.profile||{}),profile_theme:theme};state.profiles[state.user.id]={...(state.profiles[state.user.id]||{}),...state.profile};await api.renderProfile();api.toast(`${RGC_PREMIUM_THEMES[theme].label} theme applied.`);}catch(error){
       console.error('RGC premium theme save failed:',error);
       const message=String(error?.message||'');
@@ -7565,6 +7643,343 @@ button:focus-visible,a:focus-visible,[role="button"]:focus-visible{
  if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',wait,{once:true});else wait();
 })();
 </script>
+
+<style id="rgc-progression-system-v1">
+.rgc-level-avatar-wrap{position:relative!important;display:inline-block!important;vertical-align:middle;flex:0 0 auto;line-height:0;isolation:isolate;overflow:visible!important;z-index:6;transform:translateZ(0);box-sizing:content-box!important}
+#profileAvatar,.profile-avatar,.profile-avatar-wrap,.profile-top,.profile-identity,.profile-card,.rgc-profile-card,.rgc-account-row,.rgc-account-row-actions,.rgcv3-account,.list-item,.post-head,.user-chip,.user-row,.conversation-row,.rgc-presence-row{overflow:visible!important}
+.rgc-level-avatar-wrap>img{display:block!important;width:100%!important;height:100%!important;max-width:none!important;max-height:none!important;object-fit:cover}
+.rgc-avatar-level{position:absolute!important;right:-5px!important;bottom:-5px!important;z-index:12!important;width:36px!important;min-width:36px!important;max-width:42px!important;height:17px!important;min-height:17px!important;padding:0 3px!important;display:flex!important;align-items:center!important;justify-content:center!important;border:1px solid #ffd5df!important;border-radius:8px!important;background:linear-gradient(135deg,#ff3157,#8f0927)!important;box-shadow:0 0 9px rgba(255,35,82,.72),0 2px 4px #000b!important;color:#fff!important;font:900 8px/1 Orbitron,Arial,sans-serif!important;letter-spacing:-.04em!important;box-sizing:border-box!important;white-space:nowrap!important;pointer-events:none!important;overflow:visible!important}
+.rgc-rank-badge{display:inline-flex;align-items:center;justify-content:center;vertical-align:middle;margin-left:7px;padding:3px 7px;border:1px solid var(--rank-border,#a92c4b);border-radius:6px;background:linear-gradient(135deg,var(--rank-bg,#32101d),#090b12);box-shadow:0 0 10px var(--rank-glow,rgba(255,45,85,.35));color:var(--rank-text,#ffdce5);font:800 9px/1 Rajdhani,Arial,sans-serif;letter-spacing:.08em;text-transform:uppercase;white-space:nowrap}
+.rgc-rank-recruit{--rank-border:#8d8f9b;--rank-bg:#20232c;--rank-text:#dce2ed;--rank-glow:rgba(185,198,220,.25)}
+.rgc-rank-vanguard{--rank-border:#2c91d0;--rank-bg:#09233a;--rank-text:#9be0ff;--rank-glow:rgba(44,145,208,.35)}
+.rgc-rank-elite{--rank-border:#8b5de0;--rank-bg:#24113c;--rank-text:#d6baff;--rank-glow:rgba(139,93,224,.4)}
+.rgc-rank-champion{--rank-border:#d18a28;--rank-bg:#382108;--rank-text:#ffe0a0;--rank-glow:rgba(209,138,40,.42)}
+.rgc-rank-legend{--rank-border:#ff365f;--rank-bg:#470b20;--rank-text:#fff0f4;--rank-glow:rgba(255,54,95,.6)}
+/* Milestone name glows stay rank-colored even when the player customizes the text color. */
+.rgc-display-name{transition:text-shadow .25s ease,filter .25s ease}
+.rgc-name-glow-rank-1{ text-shadow:0 0 3px rgba(220,228,240,.7),0 0 8px rgba(185,198,220,.72),0 0 15px rgba(185,198,220,.42)!important }
+.rgc-name-glow-rank-2{ text-shadow:0 0 3px rgba(120,211,255,.8),0 0 9px rgba(44,145,208,.78),0 0 17px rgba(44,145,208,.48)!important }
+.rgc-name-glow-rank-3{ text-shadow:0 0 3px rgba(211,181,255,.8),0 0 9px rgba(139,93,224,.8),0 0 18px rgba(139,93,224,.5)!important }
+.rgc-name-glow-rank-4{ text-shadow:0 0 3px rgba(255,225,157,.85),0 0 10px rgba(209,138,40,.82),0 0 19px rgba(209,138,40,.52)!important }
+.rgc-name-glow-rank-5{ text-shadow:0 0 3px rgba(255,157,181,.9),0 0 10px rgba(255,54,95,.9),0 0 20px rgba(255,54,95,.58)!important }
+.rgc-rank-badge{gap:4px;padding-left:5px}
+.rgc-rank-badge::before{content:"R";display:inline-grid;place-items:center;width:13px;height:15px;flex:0 0 13px;clip-path:polygon(50% 0,94% 17%,88% 72%,50% 100%,12% 72%,6% 17%);background:linear-gradient(145deg,var(--rank-border),var(--rank-bg));color:#fff;font:900 8px/1 Orbitron,Arial,sans-serif;text-shadow:0 1px 2px #000}
+.rgc-exp-panel{position:relative;overflow:hidden;margin:12px 20px 16px;padding:13px 15px;border:1px solid rgba(180,47,80,.65);border-radius:12px;background:linear-gradient(110deg,rgba(14,12,20,.97),rgba(43,11,25,.9));box-shadow:0 0 18px rgba(255,35,80,.18),inset 0 0 22px rgba(255,35,80,.05);color:#f6f2f7}
+.rgc-exp-top{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:9px}
+.rgc-exp-level{font:800 15px Rajdhani,Arial,sans-serif;letter-spacing:.04em}.rgc-exp-rank{color:#ff9eb3;font-size:10px;font-weight:800;letter-spacing:.12em;text-transform:uppercase}
+.rgc-exp-numbers{color:#b9c0ce;font-size:11px;font-variant-numeric:tabular-nums}
+.rgc-exp-track{height:11px;overflow:hidden;border:1px solid #4c2937;border-radius:99px;background:#090b11;box-shadow:inset 0 2px 5px #000}
+.rgc-exp-fill{height:100%;width:0;border-radius:99px;background:linear-gradient(90deg,#8e0928,#ff3157,#ff9eae);box-shadow:0 0 12px rgba(255,49,87,.6);transition:width .5s ease}
+.rgc-exp-bottom{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-top:7px;color:#9ca8ba;font-size:10px}
+.rgc-exp-max{color:#ffd68a;font-weight:900;letter-spacing:.1em}
+@media(max-width:600px){.rgc-exp-panel{margin:10px 12px 14px}.rgc-avatar-level{min-width:17px;height:14px;font-size:8px;right:-3px;bottom:-2px}}
+</style>
+<script id="rgc-progression-system-v1">
+(()=>{'use strict';
+ const waitForApi=()=>new Promise(resolve=>{let n=0;const t=setInterval(()=>{const a=window.rgcShareAPI;if(a?.state&&a?.sb){clearInterval(t);resolve(a)}else if(++n>160){clearInterval(t);resolve(null)}},100)});
+ const rankForLevel=l=>l>=500?{name:'RGC Legend',key:'legend',short:'LEGEND'}:l>=400?{name:'RGC Champion',key:'champion',short:'CHAMPION'}:l>=300?{name:'RGC Elite',key:'elite',short:'ELITE'}:l>=200?{name:'RGC Vanguard',key:'vanguard',short:'VANGUARD'}:l>=100?{name:'RGC Recruit',key:'recruit',short:'RECRUIT'}:{name:'Unranked',key:'unranked',short:'ROOKIE'};
+ const xpForNext=l=>Math.round(80+Math.floor(Math.max(0,l-1)*0.55));
+ const escapeHtml=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+ async function init(){
+  const api=await waitForApi();if(!api)return;const sb=api.sb,state=api.state;
+  window.rgcProgressCache=window.rgcProgressCache||{};
+  let progressChannel=null,refreshTimer=null,trackedUserId='';
+  const progressFor=uid=>window.rgcProgressCache[String(uid)]||{user_id:String(uid),level:1,total_xp:0,level_xp:0,next_level_xp:80};
+  async function refreshProgress(){
+   if(!state.user||state.isGuest)return;
+   const {data,error}=await sb.from('rgc_user_progress').select('user_id,total_xp,level,level_xp,next_level_xp,rank_name,updated_at').limit(2000);
+   if(error){console.warn('RGC progression data unavailable. Apply the progression SQL migration first:',error.message);return}
+   const previous=window.rgcProgressCache||{},next={};(data||[]).forEach(row=>{next[String(row.user_id)]=row});const levelChanged=Object.keys(next).some(uid=>Number(next[uid]?.level||1)!==Number(previous[uid]?.level||1));window.rgcProgressCache=next;
+   paintAll();try{const targetId=String(state.profileTarget||state.user?.id||''),targetProfile=state.profiles?.[targetId]||state.profile||{};window.rgcRenderPremiumProfileControls?.(targetProfile,targetId);window.rgcApplyAnimatedMediaPolicy?.()}catch(e){console.warn('RGC rank-perk controls refresh deferred:',e)}if(levelChanged){try{api.applyRole?.();api.renderCommunity?.()}catch(e){console.warn('RGC milestone UI refresh deferred:',e)}}
+  }
+  function userIdForImage(img){
+   if(img.id==='profileAvatar')return String(state.profileTarget||state.user?.id||'');
+   if(img.id==='headerAvatar'||img.id==='composeAvatar')return String(state.user?.id||'');
+   const host=img.closest('.post-head,.list-item,.user-chip,.user-row,.conversation-row,.rgc-presence-row');
+   const direct=img.dataset.userId||img.dataset.profileId||img.closest('[data-open-profile]')?.dataset.openProfile||img.closest('[data-profile-id]')?.dataset.profileId||img.closest('[data-user-id]')?.dataset.userId||img.closest('[data-author-id]')?.dataset.authorId||host?.querySelector('[data-open-profile]')?.dataset.openProfile;
+   if(direct)return String(direct);
+   const src=img.currentSrc||img.src||'';
+   const found=Object.values(state.profiles||{}).find(p=>p?.user_id&&p.avatar_url&&src&&String(p.avatar_url)===src);
+   return found?String(found.user_id):'';
+  }
+  function decorateAvatars(root=document){
+   root.querySelectorAll?.('img.avatar').forEach(img=>{
+    const uid=userIdForImage(img);if(!uid)return;
+    let wrap=img.parentElement?.classList.contains('rgc-level-avatar-wrap')?img.parentElement:null;
+    if(!wrap){wrap=document.createElement('span');wrap.className='rgc-level-avatar-wrap';img.parentNode?.insertBefore(wrap,img);wrap.appendChild(img)}
+    const rect=img.getBoundingClientRect();
+    const w=Math.max(1,Math.round(rect.width||img.offsetWidth||36)),h=Math.max(1,Math.round(rect.height||img.offsetHeight||36));
+    wrap.style.width=w+'px';wrap.style.height=h+'px';wrap.style.minWidth=w+'px';wrap.style.minHeight=h+'px';
+    wrap.dataset.rgcLevelUser=uid;
+    let badge=wrap.querySelector('.rgc-avatar-level');if(!badge){badge=document.createElement('span');badge.className='rgc-avatar-level';wrap.appendChild(badge)}
+    const p=progressFor(uid),level=Math.max(1,Number(p.level||1));badge.textContent=`LV ${level>=500?500:level}`;badge.title=`Level ${level} · ${Number(p.total_xp||0).toLocaleString()} EXP`;
+   });
+  }
+  function decorateRankNames(root=document){
+   root.querySelectorAll?.('[data-open-profile]').forEach(el=>{
+    const uid=String(el.dataset.openProfile||''),profile=state.profiles?.[uid];if(!uid||!profile)return;
+    const expected=String(profile.display_name||'').trim().toLowerCase(),label=String(el.textContent||'').trim().toLowerCase();
+    if(!expected||!label.includes(expected))return;
+    const p=progressFor(uid),level=Number(p.level||1),tier=window.rgcEffectiveBadgeTier?.(profile)||0,rank=rankForLevel(tier*100),host=el.parentElement||el;
+    host.querySelectorAll(':scope > .rgc-rank-badge').forEach(b=>b.remove());
+    if(tier>=1){const b=document.createElement('span');b.className=`rgc-rank-badge rgc-rank-${rank.key}`;b.textContent=rank.short;b.title=`${rank.name} · ${level>=tier*100?'Earned at Level '+tier*100:'Promotional rank badge'}`;host.appendChild(b)}
+   });
+  }
+  function decorateProfile(){
+   const id=String(state.profileTarget||state.user?.id||''),profile=state.profiles?.[id]||state.profile||{},p=progressFor(id),level=Number(p.level||1),tier=window.rgcEffectiveBadgeTier?.(profile)||0,rank=rankForLevel(tier*100);
+   const name=document.getElementById('profileName');if(name){if(api.displayNameMarkup)name.innerHTML=api.displayNameMarkup(profile,profile.display_name||'Player');name.querySelectorAll('.rgc-rank-badge').forEach(x=>x.remove());if(tier>=1){const b=document.createElement('span');b.className=`rgc-rank-badge rgc-rank-${rank.key}`;b.textContent=rank.short;b.title=`${rank.name} · ${level>=tier*100?'Earned at Level '+tier*100:'Promotional rank badge'}`;name.appendChild(b)}}
+   const role=document.getElementById('profilePublicRole');if(role){let panel=document.getElementById('rgcExpPanel');if(!panel){panel=document.createElement('section');panel.id='rgcExpPanel';panel.className='rgc-exp-panel';role.insertAdjacentElement('afterend',panel)}
+    const total=Number(p.total_xp||0),current=Number(p.level_xp||0),need=Number(p.next_level_xp||xpForNext(level)),max=level>=500,pct=max?100:Math.max(0,Math.min(100,need?current/need*100:0));
+    panel.innerHTML=`<div class="rgc-exp-top"><div><div class="rgc-exp-rank">${escapeHtml(rank.name)}</div><div class="rgc-exp-level">LEVEL ${level} <span style="color:#8994a7;font-weight:500">· RGC PROGRESSION</span></div></div><div class="rgc-exp-numbers">${total.toLocaleString()} TOTAL EXP</div></div><div class="rgc-exp-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(pct)}"><div class="rgc-exp-fill" style="width:${pct}%"></div></div><div class="rgc-exp-bottom"><span>${max?'<b class="rgc-exp-max">MAXIMUM RANK REACHED</b>':`${current.toLocaleString()} / ${need.toLocaleString()} EXP TO LEVEL ${level+1}`}</span><span>${max?'LEVEL 500 / 500':`${Math.floor(pct)}% COMPLETE`}</span></div>`;
+   }
+   decorateAvatars(document.getElementById('view-profile')||document);
+  }
+  function paintAll(){decorateAvatars(document);decorateRankNames(document);decorateProfile()}
+  const originalRenderProfile=api.renderProfile;
+  try{Object.defineProperty(api,'renderProfile',{configurable:true,enumerable:true,get(){return async(...args)=>{const result=await originalRenderProfile(...args);decorateProfile();refreshProgress().then(decorateProfile).catch(e=>console.warn('EXP refresh deferred:',e));return result}}})}catch(e){console.warn('Could not wrap profile renderer:',e)}
+  const observer=new MutationObserver(()=>{if(!refreshTimer){refreshTimer=setTimeout(()=>{refreshTimer=null;decorateAvatars(document)},100)}});observer.observe(document.body,{childList:true,subtree:true});
+  await refreshProgress();
+  const ensureProgressSession=async()=>{
+   if(!state.user||state.isGuest){trackedUserId='';return;}
+   if(trackedUserId!==String(state.user.id)){
+    trackedUserId=String(state.user.id);
+    await refreshProgress();
+    if(!progressChannel){try{progressChannel=sb.channel('rgc-progression-live').on('postgres_changes',{event:'*',schema:'public',table:'rgc_user_progress'},payload=>{const row=payload.new;if(row?.user_id){window.rgcProgressCache[String(row.user_id)]=row;paintAll()}}).subscribe()}catch(e){console.warn('RGC progression realtime subscription failed:',e)}}
+   }
+  };
+  ensureProgressSession();
+  setInterval(()=>{if(state.user&&!state.isGuest)ensureProgressSession()},1500);
+  setInterval(()=>{if(state.user&&!state.isGuest)refreshProgress()},45000);
+  document.addEventListener('visibilitychange',()=>{if(!document.hidden&&state.user&&!state.isGuest)refreshProgress()});
+  window.rgcRefreshProgress=refreshProgress;
+  window.rgcRankForLevel=rankForLevel;
+ }
+ if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',init,{once:true});else init();
+})();
+</script>
+
+<style id="rgc-v5120-admin-badges">
+.rgc-rank-admin-control{display:grid;gap:10px;padding:14px;border:1px solid #394254;border-radius:12px;background:linear-gradient(145deg,#171c29,#0d1119)}
+.rgc-rank-admin-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.rgc-rank-admin-grid label{display:flex!important;flex-direction:row!important;align-items:center!important;gap:9px!important;padding:10px;border:1px solid #303b4e;border-radius:9px;background:#111722;font-weight:700!important}
+.rgc-rank-admin-grid input,.rgc-dev-access-toggle input{accent-color:#ed3155;width:16px;height:16px}
+.rgc-dev-access-toggle{display:flex;align-items:center;gap:6px;padding:6px 8px;border:1px solid #704052;border-radius:8px;background:#24131c;color:#ffdce5;font-size:11px;font-weight:800;white-space:nowrap}
+.rgc-protected-action{opacity:.42!important;filter:saturate(.35);cursor:not-allowed!important}
+.rgc-main-developer-row{border:1px solid rgba(237,49,85,.38)!important;background:rgba(112,17,40,.09)!important}
+.rgc-temp-badge-overlay{position:fixed;inset:0;z-index:11050;display:grid;place-items:center;padding:18px;background:rgba(2,4,9,.82);backdrop-filter:blur(7px)}
+.rgc-temp-badge-dialog{width:min(520px,100%);max-height:88vh;overflow:auto;padding:22px;border:1px solid #e12d50;border-radius:16px;background:linear-gradient(145deg,#1b1420,#0d111a);box-shadow:0 0 36px #ed315544;color:#f5f6fa}
+.rgc-temp-badge-dialog h2{margin:4px 0 8px}.rgc-temp-badge-list{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:14px 0}
+.rgc-temp-badge-list label{display:flex;align-items:center;gap:8px;padding:10px;border:1px solid #343e50;border-radius:9px;background:#121824}
+.rgc-temp-badge-dialog input[type=checkbox],.rgc-temp-badge-dialog input[type=date]{accent-color:#ed3155}.rgc-temp-badge-dialog input[type=date]{width:100%;box-sizing:border-box;padding:10px;background:#0b1019;color:#fff;border:1px solid #364153;border-radius:9px}
+.rgc-temp-badge-dialog footer{display:flex;justify-content:flex-end;gap:8px;margin-top:18px}
+@media(max-width:620px){.rgc-rank-admin-grid,.rgc-temp-badge-list{grid-template-columns:1fr}.rgc-account-actions{flex-wrap:wrap}}
+</style>
+<script id="rgc-v5120-badge-developer-controller">
+(()=>{'use strict';
+ const wait=()=>new Promise(resolve=>{let n=0;const t=setInterval(()=>{const a=window.rgcShareAPI;if(a?.state&&a?.sb){clearInterval(t);resolve(a)}else if(++n>200){clearInterval(t);resolve(null)}},100)});
+ const badgeDefs=[['recruit','RGC Recruit · Rank I'],['vanguard','RGC Vanguard · Rank II'],['elite','RGC Elite · Rank III'],['champion','RGC Champion · Rank IV'],['legend','RGC Legend · Rank V']];
+ const escape=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+ async function init(){
+  const api=await wait();if(!api)return;const {sb,state}=api;
+  window.rgcBadgeCache=window.rgcBadgeCache||{};
+  const isGifUrl=url=>/\.gif(?:$|[?#])/i.test(String(url||''));
+  const profileForImage=img=>{
+   if(img.id==='profileAvatar')return state.profiles?.[String(state.profileTarget||state.user?.id||'')]||state.profile||{};
+   const uid=img.dataset.userId||img.dataset.profileId||img.closest('[data-user-id]')?.dataset.userId||img.closest('[data-author-id]')?.dataset.authorId||img.closest('[data-open-profile]')?.dataset.openProfile;
+   if(uid&&state.profiles?.[String(uid)])return state.profiles[String(uid)];
+   const src=img.dataset.rgcAnimatedOriginal||img.currentSrc||img.src||'';
+   return Object.values(state.profiles||{}).find(p=>p?.avatar_url&&String(p.avatar_url)===String(src))||{};
+  };
+  function freezeGif(img,source,uid,profile){
+   if(img.dataset.rgcAnimatedFrozen==='true'||img.dataset.rgcAnimatedLoading==='true')return;
+   img.dataset.rgcAnimatedLoading='true';
+   const setFallback=()=>{const initials=String(profile?.display_name||'RGC').trim().split(/\s+/).slice(0,2).map(x=>x[0]||'').join('').toUpperCase()||'RGC';const svg=`<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256"><defs><linearGradient id="g" x2="1" y2="1"><stop stop-color="#42101f"/><stop offset="1" stop-color="#0b1019"/></linearGradient></defs><rect width="256" height="256" rx="128" fill="url(#g)"/><circle cx="128" cy="128" r="112" fill="none" stroke="#ed3155" stroke-width="5"/><text x="128" y="148" text-anchor="middle" font-family="Arial,sans-serif" font-size="76" font-weight="800" fill="#fff">${escape(initials)}</text></svg>`;img.dataset.rgcAnimatedOriginal=source;img.dataset.rgcAnimatedFrozen='true';img.dataset.rgcAnimatedUser=uid;img.src='data:image/svg+xml;charset=utf-8,'+encodeURIComponent(svg)};
+   const probe=new Image();probe.crossOrigin='anonymous';
+   probe.onload=()=>{try{const canvas=document.createElement('canvas');canvas.width=probe.naturalWidth||probe.width;canvas.height=probe.naturalHeight||probe.height;const ctx=canvas.getContext('2d');ctx.drawImage(probe,0,0,canvas.width,canvas.height);const still=canvas.toDataURL('image/png');img.dataset.rgcAnimatedOriginal=source;img.dataset.rgcAnimatedFrozen='true';img.dataset.rgcAnimatedUser=uid;img.src=still;}catch(err){console.warn('Could not snapshot animated avatar; using a static placeholder until its rank perk is unlocked:',err);setFallback()}finally{delete img.dataset.rgcAnimatedLoading}};
+   probe.onerror=()=>{setFallback();delete img.dataset.rgcAnimatedLoading};probe.src=source;
+  }
+  function applyAnimatedMediaPolicy(){
+   document.querySelectorAll('img').forEach(img=>{
+    const profile=profileForImage(img),uid=String(profile?.user_id||'');if(!uid)return;
+    const tier=window.rgcEffectiveBadgeTier?.(profile)||0;
+    if(img.dataset.rgcAnimatedUser&&img.dataset.rgcAnimatedUser!==uid){img.src=profile.avatar_url||img.dataset.rgcAnimatedOriginal||img.src;delete img.dataset.rgcAnimatedOriginal;delete img.dataset.rgcAnimatedFrozen;delete img.dataset.rgcAnimatedUser;}
+    const original=profile.avatar_url||img.dataset.rgcAnimatedOriginal||img.currentSrc||img.src||'';
+    if(!isGifUrl(original))return;
+    if(tier>=2){if(img.dataset.rgcAnimatedFrozen==='true'){img.src=img.dataset.rgcAnimatedOriginal;delete img.dataset.rgcAnimatedOriginal;delete img.dataset.rgcAnimatedFrozen;delete img.dataset.rgcAnimatedUser}return;}
+    if(img.id==='profileAvatar'||img.classList.contains('avatar'))freezeGif(img,original,uid,profile);
+   });
+   const cover=document.getElementById('profileCover');
+   if(cover){const uid=String(state.profileTarget||state.user?.id||''),profile=state.profiles?.[uid]||state.profile||{},url=String(profile.cover_url||'');const tier=window.rgcEffectiveBadgeTier?.(profile)||0;
+    if(isGifUrl(url)&&tier<2&&cover.dataset.rgcCoverFrozen!=='true'&&cover.dataset.rgcCoverLoading!=='true'){
+     cover.dataset.rgcCoverLoading='true';const probe=new Image();probe.crossOrigin='anonymous';probe.onload=()=>{try{const canvas=document.createElement('canvas');canvas.width=probe.naturalWidth||probe.width;canvas.height=probe.naturalHeight||probe.height;canvas.getContext('2d').drawImage(probe,0,0,canvas.width,canvas.height);cover.dataset.rgcCoverOriginal=url;cover.dataset.rgcCoverFrozen='true';cover.dataset.rgcCoverUser=uid;cover.style.setProperty('--profile-cover-url',`url("${canvas.toDataURL('image/png')}")`)}catch(err){console.warn('Could not freeze this animated cover; retaining the saved media URL:',err)}finally{delete cover.dataset.rgcCoverLoading}};probe.onerror=()=>{cover.dataset.rgcCoverOriginal=url;cover.dataset.rgcCoverFrozen='true';cover.dataset.rgcCoverUser=uid;cover.style.setProperty('--profile-cover-url','none');cover.classList.add('has-default-cover');delete cover.dataset.rgcCoverLoading};probe.src=url;
+    }else if(tier>=2&&cover.dataset.rgcCoverFrozen==='true'){cover.style.setProperty('--profile-cover-url',`url("${cover.dataset.rgcCoverOriginal||url}")`);delete cover.dataset.rgcCoverFrozen;delete cover.dataset.rgcCoverOriginal;delete cover.dataset.rgcCoverUser;}
+   }
+  }
+  async function refreshBadges(){
+   if(!state.user||state.isGuest)return;
+   const {data,error}=await sb.from('rgc_user_badge_grants').select('user_id,badge_key,grant_kind,expires_at').or('expires_at.is.null,expires_at.gt.'+new Date().toISOString()).limit(5000);
+   if(error){console.warn('RGC rank badges unavailable until V5.12 migration is applied:',error.message);return}
+   const previousSignature=JSON.stringify(window.rgcBadgeCache||{}),next={};(data||[]).forEach(x=>(next[String(x.user_id)]??=[]).push(x));const grantsChanged=previousSignature!==JSON.stringify(next);window.rgcBadgeCache=next;
+   if(!grantsChanged){applyAnimatedMediaPolicy();return;}
+   try{api.applyRole?.();document.querySelectorAll('[data-open-profile]').forEach(el=>{const uid=el.dataset.openProfile,p=state.profiles?.[uid];if(p){const host=el.parentElement;if(host){host.querySelectorAll(':scope > .rgc-rank-badge').forEach(x=>x.remove());const tier=window.rgcEffectiveBadgeTier?.(p)||0;if(tier){const [key,label]=badgeDefs[tier-1];const b=document.createElement('span');b.className='rgc-rank-badge rgc-rank-'+key;b.textContent=label.split(' · ')[0].replace('RGC ','').toUpperCase();b.title=label;host.appendChild(b)}}}});if(api.renderProfile)await api.renderProfile();if(api.renderCommunity)await api.renderCommunity();if(api.renderAnnouncements)await api.renderAnnouncements();if(api.refreshAccounts&&document.getElementById('rgcAccountContent')?.isConnected)await api.refreshAccounts();applyAnimatedMediaPolicy();}catch(e){console.warn('Badge UI refresh deferred:',e)}
+  }
+  function protectedPrompt(){
+   const body='This is the main Developer account. Delegated Developers cannot modify, suspend, or delete it. Only the main Developer can manage this account.';
+   if(typeof api.modal==='function')api.modal('Developer Account Protected',body,'<button class="btn" id="rgcMainDeveloperProtectedOk">Understood</button>');
+   setTimeout(()=>document.getElementById('rgcMainDeveloperProtectedOk')?.addEventListener('click',()=>api.closeModal?.(),{once:true}),0);
+  }
+  async function openTempBadgeModal(userId){
+   let existingTemp=[];try{const {data}=await sb.from('rgc_user_badge_grants').select('badge_key,expires_at').eq('user_id',userId).eq('grant_kind','temporary').gt('expires_at',new Date().toISOString());existingTemp=data||[]}catch(e){console.warn('Existing promo badge grants could not be loaded:',e)}
+   const overlay=document.createElement('div');overlay.className='rgc-temp-badge-overlay';overlay.innerHTML=`<section class="rgc-temp-badge-dialog" role="dialog" aria-modal="true"><div class="eyebrow">RGC REWARD MANAGEMENT</div><h2>Temporary / Promo Badge</h2><p class="muted">Select the rank badge(s) to award. These grants do not change the user's EXP or level.</p><div class="rgc-temp-badge-list">${badgeDefs.map(([key,label])=>`<label><input type="checkbox" value="${key}" ${existingTemp.some(x=>x.badge_key===key)?'checked':''}><span>${label}</span></label>`).join('')}</div><label style="display:flex;align-items:center;gap:9px;margin:10px 0"><input type="checkbox" id="rgcTempBadgePermanent"> <strong>Permanent — no expiration</strong></label><label class="muted" for="rgcTempBadgeExpiry">Expiration date</label><input type="date" id="rgcTempBadgeExpiry" min="${new Date(Date.now()+86400000).toISOString().slice(0,10)}" value="${existingTemp[0]?.expires_at?String(existingTemp[0].expires_at).slice(0,10):''}"><p class="muted" id="rgcTempBadgeStatus" role="status">Uncheck all badges and save to remove active temporary promo badges.</p><footer><button type="button" class="btn secondary" data-temp-cancel>Cancel</button><button type="button" class="btn" data-temp-save>Save Badge</button></footer></section>`;
+   document.body.append(overlay);const q=x=>overlay.querySelector(x),close=()=>overlay.remove();q('[data-temp-cancel]').onclick=close;overlay.addEventListener('click',e=>{if(e.target===overlay)close()});q('#rgcTempBadgePermanent').onchange=e=>{q('#rgcTempBadgeExpiry').disabled=e.target.checked;if(e.target.checked)q('#rgcTempBadgeExpiry').value=''};
+   q('[data-temp-save]').onclick=async()=>{const keys=[...overlay.querySelectorAll('.rgc-temp-badge-list input:checked')].map(x=>x.value),permanent=q('#rgcTempBadgePermanent').checked,expiry=q('#rgcTempBadgeExpiry').value;if(!keys.length&&permanent){q('#rgcTempBadgeStatus').textContent='Select at least one badge to add permanently.';return}if(!keys.length&&!permanent){const btn=q('[data-temp-save]');btn.disabled=true;btn.textContent='Removing…';try{const {error}=await sb.rpc('rgc_admin_sync_badges',{p_user_id:userId,p_badge_keys:[],p_is_temporary:true,p_expires_at:null});if(error)throw error;close();await refreshBadges();api.toast('Temporary promo badges removed.')}catch(e){q('#rgcTempBadgeStatus').textContent=e.message||'Could not remove promo badges.';btn.disabled=false;btn.textContent='Save Badge'}return}if(!permanent&&!expiry){q('#rgcTempBadgeStatus').textContent='Choose an expiration date or select Permanent.';return}const expiresAt=permanent?null:new Date(expiry+'T23:59:59').toISOString();const btn=q('[data-temp-save]');btn.disabled=true;btn.textContent='Saving…';try{const rpc=permanent?'rgc_admin_add_badge_grants':'rgc_admin_sync_badges';const args=permanent?{p_user_id:userId,p_badge_keys:keys,p_expires_at:null}:{p_user_id:userId,p_badge_keys:keys,p_is_temporary:true,p_expires_at:expiresAt};const {error}=await sb.rpc(rpc,args);if(error)throw error;close();await refreshBadges();api.toast(permanent?'Permanent rank badge(s) assigned.':'Promo badge(s) assigned.');}catch(e){q('#rgcTempBadgeStatus').textContent=e.message||'Could not save badge grants.';btn.disabled=false;btn.textContent='Save Badge'}};
+  }
+  document.addEventListener('click',e=>{const b=e.target.closest('[data-open-temporary-badges]');if(b){e.preventDefault();openTempBadgeModal(b.dataset.openTemporaryBadges)}});
+  document.addEventListener('change',async e=>{
+   const input=e.target.closest('[data-rgc-developer-access]');if(!input)return;
+   if(String(state.user?.id||'')!==String(window.RGC_PRIMARY_DEVELOPER_ID||'')){input.checked=!input.checked;api.toast('Only the main Developer can appoint or revoke Developer access.',true);return}
+   const enabled=input.checked;input.disabled=true;
+   try{const {error}=await sb.rpc('rgc_admin_set_developer_access',{p_user_id:input.dataset.rgcDeveloperAccess,p_enabled:enabled});if(error)throw error;api.toast(enabled?'Developer access granted.':'Developer access revoked.');if(api.refreshAccounts)await api.refreshAccounts();}
+   catch(err){input.checked=!enabled;api.toast(err.message||'Could not update Developer access.',true)}finally{input.disabled=false}
+  });
+  await refreshBadges();applyAnimatedMediaPolicy();setInterval(()=>{if(state.user&&!state.isGuest)refreshBadges()},60000);
+  let mediaTimer=null;const mediaObserver=new MutationObserver(()=>{if(mediaTimer)return;mediaTimer=setTimeout(()=>{mediaTimer=null;applyAnimatedMediaPolicy()},180)});mediaObserver.observe(document.body,{childList:true,subtree:true});
+  let badgeChannel=null,developerAccessChannel=null,channelsFor=null;
+  async function setupUserRealtime(){
+   const uid=state.user&&!state.isGuest?String(state.user.id):'';
+   if(uid===channelsFor)return;
+   if(badgeChannel)try{await sb.removeChannel(badgeChannel)}catch(e){}
+   if(developerAccessChannel)try{await sb.removeChannel(developerAccessChannel)}catch(e){}
+   badgeChannel=null;developerAccessChannel=null;channelsFor=uid;
+   if(!uid)return;
+   try{badgeChannel=sb.channel('rgc-rank-badges-live-'+uid).on('postgres_changes',{event:'*',schema:'public',table:'rgc_user_badge_grants'},()=>refreshBadges()).subscribe()}catch(e){console.warn('Badge realtime subscription unavailable:',e)}
+   try{developerAccessChannel=sb.channel('rgc-developer-access-'+uid).on('postgres_changes',{event:'*',schema:'public',table:'rgc_developer_delegates',filter:'user_id=eq.'+uid},async()=>{try{await api.reloadAccess?.();api.applyRole?.();if(!state._rgcDelegatedDeveloper&&String(state.user?.id||'')!==String(window.RGC_PRIMARY_DEVELOPER_ID||'')&&document.getElementById('view-accountManagement')?.classList.contains('active'))api.switchView?.('home');}catch(e){console.warn('Developer access refresh failed:',e)}}).subscribe()}catch(e){console.warn('Developer access realtime subscription unavailable:',e)}
+   await refreshBadges();
+  }
+  setupUserRealtime();setInterval(()=>setupUserRealtime(),1000);
+  window.rgcRefreshBadges=refreshBadges;window.rgcOpenTemporaryBadgeModal=openTempBadgeModal;window.rgcApplyAnimatedMediaPolicy=applyAnimatedMediaPolicy;
+ }
+ if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',init,{once:true});else init();
+})();
+</script>
+
+
+<!-- V5.12.4: compact header controls + complete presence indicator -->
+<style id="rgc-v5124-header-presence-fix">
+/* Get Verified: compact crown control, expanding only on hover/focus. */
+.topactions #rgcGetVerifiedBtn.rgc-get-verified-nav{
+  box-sizing:border-box!important;display:inline-flex!important;align-items:center!important;justify-content:center!important;
+  flex:0 0 42px!important;width:42px!important;min-width:42px!important;max-width:42px!important;height:42px!important;min-height:42px!important;
+  padding:0!important;gap:0!important;overflow:hidden!important;border-radius:50%!important;
+  transition:width .22s ease,flex-basis .22s ease,max-width .22s ease,border-radius .22s ease,box-shadow .22s ease!important;
+}
+.topactions #rgcGetVerifiedBtn.rgc-get-verified-nav>span:first-child{
+  display:inline-grid!important;place-items:center!important;flex:0 0 18px!important;width:18px!important;height:22px!important;
+  margin:0!important;font-size:18px!important;line-height:1!important;
+}
+.topactions #rgcGetVerifiedBtn.rgc-get-verified-nav>span:nth-child(2){
+  display:inline-block!important;flex:0 0 auto!important;max-width:0!important;margin:0!important;overflow:hidden!important;
+  opacity:0!important;white-space:nowrap!important;transition:max-width .22s ease,opacity .16s ease,margin .22s ease!important;
+}
+.topactions #rgcGetVerifiedBtn.rgc-get-verified-nav:hover,
+.topactions #rgcGetVerifiedBtn.rgc-get-verified-nav:focus-visible{
+  flex-basis:136px!important;width:136px!important;max-width:136px!important;border-radius:12px!important;padding:0 14px!important;gap:7px!important;
+}
+.topactions #rgcGetVerifiedBtn.rgc-get-verified-nav:hover>span:nth-child(2),
+.topactions #rgcGetVerifiedBtn.rgc-get-verified-nav:focus-visible>span:nth-child(2){max-width:92px!important;margin-left:2px!important;opacity:1!important}
+
+/* Region filter: globe while collapsed; readable native select when expanded. */
+.topactions>#regionFilter.region-select{
+  box-sizing:border-box!important;appearance:none!important;-webkit-appearance:none!important;
+  flex:0 0 42px!important;width:42px!important;min-width:42px!important;max-width:42px!important;height:42px!important;min-height:42px!important;
+  padding:0!important;border-radius:50%!important;text-indent:-9999px!important;color:transparent!important;
+  background-color:#111620!important;
+  background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24' fill='none' stroke='%23cbd5e1' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='12' cy='12' r='9'/%3E%3Cpath d='M3 12h18M12 3a15 15 0 0 1 0 18M12 3a15 15 0 0 0 0 18'/%3E%3C/svg%3E")!important;
+  background-repeat:no-repeat!important;background-position:center!important;background-size:19px 19px!important;
+  transition:width .22s ease,flex-basis .22s ease,max-width .22s ease,border-radius .22s ease,background-color .18s ease!important;
+  cursor:pointer!important;overflow:hidden!important;
+}
+.topactions>#regionFilter.region-select:hover,
+.topactions>#regionFilter.region-select:focus-visible{
+  appearance:auto!important;-webkit-appearance:auto!important;flex-basis:170px!important;width:170px!important;max-width:170px!important;
+  padding:0 30px 0 13px!important;border-radius:12px!important;text-indent:0!important;color:#f4f6fa!important;
+  background-image:none!important;outline:none!important;
+}
+.topactions>#regionFilter.region-select option{color:#f4f6fa!important;background:#111620!important}
+
+/* Keep the header avatar clean; level remains visible in the user's profile/progression area. */
+.topactions #userChip .rgc-avatar-level{display:none!important}
+
+/* The online indicator must never shrink into a sliver. */
+.topactions #rgcPresenceButton .rgc-presence-live-ring{
+  display:block!important;box-sizing:border-box!important;flex:0 0 10px!important;flex-shrink:0!important;
+  width:10px!important;min-width:10px!important;max-width:10px!important;
+  height:10px!important;min-height:10px!important;max-height:10px!important;aspect-ratio:1/1!important;
+  border-radius:50%!important;background:#36c965!important;box-shadow:0 0 0 3px rgba(54,201,101,.14)!important;
+}
+.topactions #rgcPresenceButton{flex:0 0 auto!important;min-width:42px!important;box-sizing:border-box!important;gap:8px!important}
+.topactions #rgcPresenceButton #rgcPresenceCount{flex:0 0 auto!important;white-space:nowrap!important}
+@media(max-width:620px){
+ .topactions #rgcGetVerifiedBtn.rgc-get-verified-nav{flex-basis:36px!important;width:36px!important;min-width:36px!important;max-width:36px!important;height:36px!important;min-height:36px!important}
+ .topactions #rgcGetVerifiedBtn.rgc-get-verified-nav:hover,.topactions #rgcGetVerifiedBtn.rgc-get-verified-nav:focus-visible{flex-basis:124px!important;width:124px!important;max-width:124px!important}
+ .topactions>#regionFilter.region-select{flex-basis:36px!important;width:36px!important;min-width:36px!important;max-width:36px!important;height:36px!important;min-height:36px!important}
+ .topactions>#regionFilter.region-select:hover,.topactions>#regionFilter.region-select:focus-visible{flex-basis:150px!important;width:150px!important;max-width:150px!important}
+ .topactions #rgcPresenceButton .rgc-presence-live-ring{flex-basis:10px!important;width:10px!important;min-width:10px!important;height:10px!important;min-height:10px!important}
+}
+</style>
+<script id="rgc-v5124-header-control-order">
+(()=>{'use strict';
+ function arrange(){
+  const actions=document.querySelector('.topactions');if(!actions)return;
+  const verified=document.getElementById('rgcGetVerifiedBtn');
+  const region=document.getElementById('regionFilter');
+  const presence=document.getElementById('rgcPresenceButton');
+  /* Requested order: crown, globe, online status, messages, notifications, profile. */
+  if(verified&&verified.parentElement===actions&&region)actions.insertBefore(verified,region);
+  if(region&&presence&&region.parentElement===actions)actions.insertBefore(region,presence);
+ }
+ if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',arrange,{once:true});else arrange();
+ const observer=new MutationObserver(()=>arrange());
+ const start=()=>{const a=document.querySelector('.topactions');if(a)observer.observe(a,{childList:true});};
+ if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',start,{once:true});else start();
+})();
+</script>
+
+
+<style id="rgc-v5125-credential-avatar-size-fix">
+/* Keep uploaded staff/player avatars the same compact size as the default credential avatars.
+   This scope intentionally affects only Developer Tab > Account Management > Credentials. */
+#view-accountManagement #rgcAccountContent #rgcV4AccountList .rgc-account-row{
+  align-items:center!important;
+  min-height:62px!important;
+}
+#view-accountManagement #rgcAccountContent #rgcV4AccountList .rgc-account-row>img.avatar,
+#view-accountManagement #rgcAccountContent #rgcV4AccountList .rgc-account-row>.rgc-level-avatar-wrap,
+#view-accountManagement #rgcAccountContent #rgcV4AccountList .rgc-account-row>.rgc-level-avatar-wrap>img.avatar{
+  box-sizing:border-box!important;
+  display:block!important;
+  width:42px!important;
+  min-width:42px!important;
+  max-width:42px!important;
+  height:42px!important;
+  min-height:42px!important;
+  max-height:42px!important;
+  flex:0 0 42px!important;
+  aspect-ratio:1/1!important;
+  border-radius:50%!important;
+  object-fit:cover!important;
+  object-position:center!important;
+}
+#view-accountManagement #rgcAccountContent #rgcV4AccountList .rgc-account-row>.rgc-level-avatar-wrap{
+  position:relative!important;
+  overflow:visible!important;
+  line-height:0!important;
+}
+#view-accountManagement #rgcAccountContent #rgcV4AccountList .rgc-account-row>.rgc-level-avatar-wrap>.rgc-avatar-level{
+  right:-4px!important;
+  bottom:-4px!important;
+}
+</style>
 
 </body></html>
 
